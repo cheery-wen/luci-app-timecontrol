@@ -83,46 +83,105 @@ record_connection_time() {
     local target="$1"
     local action="$2"
     local timestamp=$(date +%s)
+    local last_action
+    local db_entry
+    local last_connect
+    local total_used
+    local last_reset
+    local session_duration
+    local new_total
+    local tmp_file="$DURATION_DB.tmp"
 
-    echo "$timestamp,$target,$action" >> "$CONNECTION_LOG"
+    # 获取该设备最近一次连接事件
+    last_action=$(awk -F',' -v target="$target" \
+        '$2 == target { action=$3 } END { print action }' \
+        "$CONNECTION_LOG" 2>/dev/null)
 
-    if [ "$action" = "connect" ]; then
-        if ! grep -q "^$target," "$DURATION_DB" 2>/dev/null; then
-            echo "$target,$timestamp,0,0" >> "$DURATION_DB"
-            dbg "初始化时长: $target"
-        fi
-    elif [ "$action" = "disconnect" ]; then
-        if grep -q "^$target," "$DURATION_DB" 2>/dev/null; then
-            local last_connect=$(grep "^$target," "$DURATION_DB" | cut -d',' -f2)
-            local total_used=$(grep "^$target," "$DURATION_DB" | cut -d',' -f3)
-            local last_reset=$(grep "^$target," "$DURATION_DB" | cut -d',' -f4)
+    # 避免重复记录相同状态
+    [ "$last_action" = "$action" ] && return 0
 
-            local session_duration=$((timestamp - last_connect))
-            local new_total=$((total_used + session_duration))
+    # 获取该设备时长数据库记录
+    db_entry=$(awk -F',' -v target="$target" \
+        '$1 == target { entry=$0 } END { print entry }' \
+        "$DURATION_DB" 2>/dev/null)
 
-            sed -i "/^$target,/d" "$DURATION_DB"
-            echo "$target,$timestamp,$new_total,$last_reset" >> "$DURATION_DB"
-        fi
+    if [ -n "$db_entry" ]; then
+        total_used=$(printf '%s\n' "$db_entry" | cut -d',' -f3)
+        last_reset=$(printf '%s\n' "$db_entry" | cut -d',' -f4)
+        last_connect=$(printf '%s\n' "$db_entry" | cut -d',' -f2)
+    else
+        total_used=0
+        last_reset=0
+        last_connect=0
     fi
+
+    case "$action" in
+        connect)
+            # 重新上线时保留累计时长，只更新本次上线时间
+            awk -F',' -v target="$target" \
+                '$1 != target { print }' "$DURATION_DB" > "$tmp_file" || return 1
+
+            echo "$target,$timestamp,$total_used,$last_reset" >> "$tmp_file"
+            mv "$tmp_file" "$DURATION_DB" || return 1
+            ;;
+
+        disconnect)
+            # 只有之前确实处于上线状态才累计本次在线时长
+            if [ "$last_action" = "connect" ] && [ -n "$db_entry" ]; then
+                session_duration=$((timestamp - last_connect))
+
+                [ "$session_duration" -lt 0 ] && session_duration=0
+                new_total=$((total_used + session_duration))
+
+                awk -F',' -v target="$target" \
+                    '$1 != target { print }' "$DURATION_DB" > "$tmp_file" || return 1
+
+                echo "$target,$timestamp,$new_total,$last_reset" >> "$tmp_file"
+                mv "$tmp_file" "$DURATION_DB" || return 1
+            fi
+            ;;
+
+        *)
+            return 1
+            ;;
+    esac
+
+    # 写入连接事件
+    echo "$timestamp,$target,$action" >> "$CONNECTION_LOG"
 }
 
 get_connection_time() {
     local target="$1"
     local current_time=$(date +%s)
+    local db_entry
+    local last_action
+    local last_connect
+    local total_used
 
-    if grep -q "^$target," "$DURATION_DB" 2>/dev/null; then
-        local last_connect=$(grep "^$target," "$DURATION_DB" | cut -d',' -f2)
-        local total_used=$(grep "^$target," "$DURATION_DB" | cut -d',' -f3)
+    db_entry=$(awk -F',' -v target="$target" \
+        '$1 == target { entry=$0 } END { print entry }' \
+        "$DURATION_DB" 2>/dev/null)
 
-        if tail -n 5 "$CONNECTION_LOG" 2>/dev/null | grep -q "^[0-9]*,$target,connect$"; then
-            local session_duration=$((current_time - last_connect))
-            total_used=$((total_used + session_duration))
-        fi
-
-        echo "$total_used"
-    else
+    [ -z "$db_entry" ] && {
         echo "0"
+        return
+    }
+
+    last_connect=$(printf '%s\n' "$db_entry" | cut -d',' -f2)
+    total_used=$(printf '%s\n' "$db_entry" | cut -d',' -f3)
+
+    # 获取该设备最近一次连接事件，不受其他设备日志数量影响
+    last_action=$(awk -F',' -v target="$target" \
+        '$2 == target { action=$3 } END { print action }' \
+        "$CONNECTION_LOG" 2>/dev/null)
+
+    if [ "$last_action" = "connect" ]; then
+        local session_duration=$((current_time - last_connect))
+        [ "$session_duration" -lt 0 ] && session_duration=0
+        total_used=$((total_used + session_duration))
     fi
+
+    echo "$total_used"
 }
 
 # 重置检查
@@ -134,23 +193,21 @@ should_reset_duration() {
     [ ! -f "$last_reset_file" ] && return 0
 
     local last_reset=$(cat "$last_reset_file" 2>/dev/null)
-    local current_time=$(date +%s)
 
     case "$reset_cycle" in
-        "daily")
+        daily)
             local last_date=$(date -d "@$last_reset" +%Y%m%d 2>/dev/null || echo "0")
             local current_date=$(date +%Y%m%d)
             [ "$last_date" != "$current_date" ]
             ;;
-        "weekly")
+        weekly)
             local last_week=$(date -d "@$last_reset" +%Y%W 2>/dev/null || echo "0")
             local current_week=$(date +%Y%W)
             [ "$last_week" != "$current_week" ]
             ;;
-        "monthly")
+        monthly)
             local last_month=$(date -d "@$last_reset" +%Y%m 2>/dev/null || echo "0")
-            local current_month=$(date +%Y%m
-            )
+            local current_month=$(date +%Y%m)
             [ "$last_month" != "$current_month" ]
             ;;
         *)
@@ -188,33 +245,35 @@ check_device_control() {
     }
 
     case "$time_mode" in
-        "period")
+        period)
             local start_time=$(config_t_get device timestart "$id" "00:00")
             local end_time=$(config_t_get device timeend "$id" "00:00")
+
             is_time_in_range "$start_time" "$end_time" || {
                 dbg "时间段外: $target ($start_time-$end_time)"
                 return 1
             }
+
             dbg "时间段内: $target"
             return 0
             ;;
 
-        "duration")
+        duration)
             local duration=$(config_t_get device duration "$id" "60")
             local reset_cycle=$(config_t_get device reset_cycle "$id" "daily")
 
-            # 重置检查
             if should_reset_duration "$target" "$reset_cycle"; then
                 reset_duration_counter "$target" "$reset_cycle"
             fi
 
-            # 记录连接
-            local last_action=$(grep ",$target," "$CONNECTION_LOG" 2>/dev/null | tail -1 | cut -d',' -f3)
+            local last_action=$(awk -F',' -v target="$target" \
+                '$2 == target { action=$3 } END { print action }' \
+                "$CONNECTION_LOG" 2>/dev/null)
+
             if [ "$last_action" != "connect" ]; then
                 record_connection_time "$target" "connect"
             fi
 
-            # 检查时长
             local used_seconds=$(get_connection_time "$target")
             local used_minutes=$((used_seconds / 60))
             local max_minutes=$duration
@@ -225,22 +284,21 @@ check_device_control() {
                 dbg "已超时: $target"
                 return 1
             fi
+
             dbg "未超时: $target"
             return 0
             ;;
 
-        "combined")
+        combined)
             local start_time=$(config_t_get device timestart "$id" "00:00")
             local end_time=$(config_t_get device timeend "$id" "00:00")
             local use_duration=$(config_t_get device use_duration "$id" "0")
 
-            # 时间段检查
             is_time_in_range "$start_time" "$end_time" || {
                 dbg "时间段外: $target"
                 return 1
             }
 
-            # 时长检查
             if [ "$use_duration" = "1" ]; then
                 local duration=$(config_t_get device duration "$id" "60")
                 local reset_cycle=$(config_t_get device reset_cycle "$id" "daily")
@@ -249,7 +307,10 @@ check_device_control() {
                     reset_duration_counter "$target" "$reset_cycle"
                 fi
 
-                local last_action=$(grep ",$target," "$CONNECTION_LOG" 2>/dev/null | tail -1 | cut -d',' -f3)
+                local last_action=$(awk -F',' -v target="$target" \
+                    '$2 == target { action=$3 } END { print action }' \
+                    "$CONNECTION_LOG" 2>/dev/null)
+
                 if [ "$last_action" != "connect" ]; then
                     record_connection_time "$target" "connect"
                 fi
@@ -269,7 +330,6 @@ check_device_control() {
             ;;
 
         *)
-            # 默认时间段控制
             local start_time=$(config_t_get device timestart "$id" "00:00")
             local end_time=$(config_t_get device timeend "$id" "00:00")
             is_time_in_range "$start_time" "$end_time"
@@ -281,12 +341,13 @@ check_device_control() {
 # 更新设备状态
 update_device_status() {
     local id="$1"
-    local should_allow="$2"  # 0=允许, 1=禁止
+    local should_allow="$2"
     local target=$(config_t_get device mac "$id")
     local comment=$(config_t_get device comment "$id" "设备$id")
 
     # 检查当前状态
     local current_blocked=0
+
     if [ -f "$IDLIST" ] && grep -q "!${id}!" "$IDLIST" 2>/dev/null; then
         current_blocked=1
     fi
@@ -294,27 +355,23 @@ update_device_status() {
     dbg "设备状态: $target, 应该允许=$should_allow, 当前阻止=$current_blocked"
 
     if [ "$should_allow" -eq 0 ]; then
-        # 应该允许
         if [ "$current_blocked" -eq 1 ]; then
             dbg "解除阻止: $target"
             timecontrol del "$id"
             sed -i "/!$id!/d" "$IDLIST" 2>/dev/null
-            info "允许上网: $comment ($target)"
 
-            # 按设备地址检查最近一次连接事件，避免重复记录
-            local last_action=$(awk -F',' -v target="$target" '$2 == target { action=$3 } END { print action }' "$CONNECTION_LOG" 2>/dev/null)
-            if [ "$last_action" != "connect" ]; then
-                record_connection_time "$target" "connect"
-            fi
+            info "允许上网: $comment ($target)"
+            record_connection_time "$target" "connect"
         fi
     else
-        # 应该阻止
         if [ "$current_blocked" -eq 0 ]; then
             dbg "添加阻止: $target"
             timecontrol add "$id"
+
             if ! grep -q "!$id!" "$IDLIST" 2>/dev/null; then
                 echo "!$id!" >> "$IDLIST"
             fi
+
             info "阻止上网: $comment ($target)"
             record_connection_time "$target" "disconnect"
         fi
@@ -325,14 +382,17 @@ update_device_status() {
 main_loop() {
     info "时间控制守护进程启动"
     init_dirs
+
     while :; do
         dbg "开始检查设备"
+
         [ -z "$(get_enabled_devices)" ] && timecontrol stop && break
+
         for id in $(get_enabled_devices); do
             if check_device_control "$id"; then
-                update_device_status "$id" 0  # 允许
+                update_device_status "$id" 0
             else
-                update_device_status "$id" 1  # 禁止
+                update_device_status "$id" 1
             fi
         done
 
