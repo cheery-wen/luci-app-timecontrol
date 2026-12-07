@@ -170,7 +170,7 @@ get_connection_time() {
     last_connect=$(printf '%s\n' "$db_entry" | cut -d',' -f2)
     total_used=$(printf '%s\n' "$db_entry" | cut -d',' -f3)
 
-    # 获取该设备最近一次连接事件，不受其他设备日志数量影响
+    # 获取该设备最近一次连接事件
     last_action=$(awk -F',' -v target="$target" \
         '$2 == target { action=$3 } END { print action }' \
         "$CONNECTION_LOG" 2>/dev/null)
@@ -266,14 +266,7 @@ check_device_control() {
                 reset_duration_counter "$target" "$reset_cycle"
             fi
 
-            local last_action=$(awk -F',' -v target="$target" \
-                '$2 == target { action=$3 } END { print action }' \
-                "$CONNECTION_LOG" 2>/dev/null)
-
-            if [ "$last_action" != "connect" ]; then
-                record_connection_time "$target" "connect"
-            fi
-
+            # 只读取时长，不在检查阶段记录上线
             local used_seconds=$(get_connection_time "$target")
             local used_minutes=$((used_seconds / 60))
             local max_minutes=$duration
@@ -307,14 +300,7 @@ check_device_control() {
                     reset_duration_counter "$target" "$reset_cycle"
                 fi
 
-                local last_action=$(awk -F',' -v target="$target" \
-                    '$2 == target { action=$3 } END { print action }' \
-                    "$CONNECTION_LOG" 2>/dev/null)
-
-                if [ "$last_action" != "connect" ]; then
-                    record_connection_time "$target" "connect"
-                fi
-
+                # 只读取时长，不在检查阶段记录上线
                 local used_seconds=$(get_connection_time "$target")
                 local used_minutes=$((used_seconds / 60))
                 local max_minutes=$duration
@@ -355,15 +341,24 @@ update_device_status() {
     dbg "设备状态: $target, 应该允许=$should_allow, 当前阻止=$current_blocked"
 
     if [ "$should_allow" -eq 0 ]; then
+        # 应该允许
         if [ "$current_blocked" -eq 1 ]; then
             dbg "解除阻止: $target"
             timecontrol del "$id"
             sed -i "/!$id!/d" "$IDLIST" 2>/dev/null
-
             info "允许上网: $comment ($target)"
+        fi
+
+        # 只有允许上网的设备才记录 connect
+        local last_action=$(awk -F',' -v target="$target" \
+            '$2 == target { action=$3 } END { print action }' \
+            "$CONNECTION_LOG" 2>/dev/null)
+
+        if [ "$last_action" != "connect" ]; then
             record_connection_time "$target" "connect"
         fi
     else
+        # 应该阻止
         if [ "$current_blocked" -eq 0 ]; then
             dbg "添加阻止: $target"
             timecontrol add "$id"
