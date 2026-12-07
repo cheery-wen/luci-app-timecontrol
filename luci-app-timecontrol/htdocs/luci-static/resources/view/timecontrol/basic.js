@@ -15,7 +15,7 @@
 function checkTimeControlProcess() {
     return fs.exec('/bin/ps', ['w']).then(function(res) {
         if (res.code !== 0) {
-            return { running: false, pid: null };
+            return { running: null, pid: null };
         }
 
         var lines = res.stdout.split('\n');
@@ -24,6 +24,7 @@ function checkTimeControlProcess() {
 
         for (var i = 0; i < lines.length; i++) {
             var line = lines[i];
+
             if (line.includes('timecontrolctrl')) {
                 running = true;
                 var match = line.match(/^\s*(\d+)/);
@@ -35,12 +36,18 @@ function checkTimeControlProcess() {
         }
 
         return { running: running, pid: pid };
-    }).catch(function() {
-        return { running: false, pid: null };
+    }).catch(function(err) {
+        console.error('TimeControl process check failed:', err);
+        return { running: null, pid: null };
     });
 }
 
 function renderServiceStatus(isRunning, pid) {
+    if (isRunning === null) {
+        return '<em><span style="color:orange">⚠ ' +
+            _('Status check failed') + '</span></em>';
+    }
+
     var statusText = isRunning ? _('RUNNING') : _('NOT RUNNING');
     var color = isRunning ? 'green' : 'red';
     var icon = isRunning ? '✓' : '✗';
@@ -61,6 +68,7 @@ function getHostList() {
     return L.resolveDefault(network.getHostHints(), [])
         .then(function(hosts) {
             var hostList = [];
+
             if (hosts && hosts.length > 0) {
                 hosts.forEach(function(host) {
                     if (host.ipv4 && host.mac) {
@@ -73,6 +81,7 @@ function getHostList() {
                     }
                 });
             }
+
             return hostList;
         })
         .catch(function() {
@@ -163,6 +172,7 @@ return view.extend({
             }, 5);
 
             poll.start();
+
             return E('div', { class: 'cbi-section', id: 'status_bar' }, [
                 statusView,
                 E('div', { 'style': 'text-align: right; font-style: italic;' }, [
@@ -211,6 +221,7 @@ return view.extend({
 
         o = s.option(form.Value, 'mac', _('IP/MAC Address'));
         o.rmempty = false;
+
         if (hosts) {
             var hostOptions = {};
 
@@ -223,6 +234,7 @@ return view.extend({
                     ips.forEach(function(ip) {
                         var macDisplay = 'MAC: %s (%s - %s)'.format(mac, ip, name);
                         hostOptions['mac:' + mac] = macDisplay;
+
                         var ipDisplay = 'IP: %s (%s - %s)'.format(ip, mac, name);
                         hostOptions['ip:' + ip] = ipDisplay;
                     });
@@ -253,27 +265,6 @@ return view.extend({
         o.value('combined', _('Combined Control (allow in period + limit duration)'));
         o.default = 'period';
         o.rmempty = false;
-        o.onchange = function(ev, section_id, mode) {
-            var row = this.map.findElement('id', this.cbid(section_id));
-            if (row) {
-                var startTime = row.querySelector('[data-field="timestart"]');
-                var endTime = row.querySelector('[data-field="timeend"]');
-                var duration = row.querySelector('[data-field="duration"]');
-                var useDuration = row.querySelector('[data-field="use_duration"]');
-                var resetCycle = row.querySelector('[data-field="reset_cycle"]');
-
-                if (startTime) startTime.parentElement.style.display =
-                    (mode === 'period' || mode === 'combined') ? '' : 'none';
-                if (endTime) endTime.parentElement.style.display =
-                    (mode === 'period' || mode === 'combined') ? '' : 'none';
-                if (duration) duration.parentElement.style.display =
-                    (mode === 'duration' || mode === 'combined') ? '' : 'none';
-                if (useDuration) useDuration.parentElement.style.display =
-                    (mode === 'combined') ? '' : 'none';
-                if (resetCycle) resetCycle.parentElement.style.display =
-                    (mode === 'duration' || mode === 'combined') ? '' : 'none';
-            }
-        };
 
         // 时间段控制字段
         o = s.option(form.Value, 'timestart', _('Allow Start Time'));
