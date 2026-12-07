@@ -350,9 +350,32 @@ remove_iptables_rule() {
 	"$tool" -D "$chain_name" -m set --match-set "$set_name" src -j DROP
 }
 
+# 返回值：0=规则存在，1=规则不存在，2=查询失败。
+iptables_rule_status() {
+	local tool="$1"
+	local chain_name="$2"
+	local set_name="$3"
+	local rules expected
+
+	rules="$("$tool" -S "$chain_name" 2>/dev/null)" || return 2
+	expected="-A $chain_name -m set --match-set $set_name src -j DROP"
+	printf '%s\n' "$rules" | grep -Fqx -- "$expected"
+}
+
+# 返回值：0=集合存在，1=集合不存在，2=查询失败。
+ipset_status() {
+	local set_name="$1"
+	local sets
+
+	sets="$("$bin_ipset" list -name 2>/dev/null)" || return 2
+	printf '%s\n' "$sets" | grep -Fqx -- "$set_name"
+}
+
 stop_firewall() {
 	local backend failed=0
-	local nft_tables
+	local nft_tables status
+	local rule4_forward=1 rule6_forward=1 rule4_input=1 rule6_input=1
+	local ipset4=1 ipset6=1
 
 	[ -e "$FW_STATE" ] || {
 		rm -f "$IDLIST"
@@ -392,37 +415,87 @@ stop_firewall() {
 				return 1
 			}
 
+			# 先完成全部查询；任一查询失败都不开始删除，避免部分清理。
 			if fw_has rule4_forward; then
-				if "$bin_iptables" -C FORWARD -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null; then
-					remove_iptables_rule "$bin_iptables" FORWARD timecontrol_blacklist || failed=1
-				fi
+				iptables_rule_status "$bin_iptables" FORWARD timecontrol_blacklist
+				status=$?
+				[ "$status" -le 1 ] || {
+					info "查询IPv4 FORWARD规则失败，保留所有权记录"
+					return 1
+				}
+				rule4_forward=$status
 			fi
 
 			if fw_has rule6_forward; then
-				if "$bin_ip6tables" -C FORWARD -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null; then
-					remove_iptables_rule "$bin_ip6tables" FORWARD timecontrol_blacklist6 || failed=1
-				fi
+				iptables_rule_status "$bin_ip6tables" FORWARD timecontrol_blacklist6
+				status=$?
+				[ "$status" -le 1 ] || {
+					info "查询IPv6 FORWARD规则失败，保留所有权记录"
+					return 1
+				}
+				rule6_forward=$status
 			fi
 
 			if fw_has rule4_input; then
-				if "$bin_iptables" -C INPUT -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null; then
-					remove_iptables_rule "$bin_iptables" INPUT timecontrol_blacklist || failed=1
-				fi
+				iptables_rule_status "$bin_iptables" INPUT timecontrol_blacklist
+				status=$?
+				[ "$status" -le 1 ] || {
+					info "查询IPv4 INPUT规则失败，保留所有权记录"
+					return 1
+				}
+				rule4_input=$status
 			fi
 
 			if fw_has rule6_input; then
-				if "$bin_ip6tables" -C INPUT -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null; then
-					remove_iptables_rule "$bin_ip6tables" INPUT timecontrol_blacklist6 || failed=1
-				fi
+				iptables_rule_status "$bin_ip6tables" INPUT timecontrol_blacklist6
+				status=$?
+				[ "$status" -le 1 ] || {
+					info "查询IPv6 INPUT规则失败，保留所有权记录"
+					return 1
+				}
+				rule6_input=$status
+			fi
+
+			if fw_has ipset4; then
+				ipset_status timecontrol_blacklist
+				status=$?
+				[ "$status" -le 1 ] || {
+					info "查询IPv4 ipset集合失败，保留所有权记录"
+					return 1
+				}
+				ipset4=$status
+			fi
+
+			if fw_has ipset6; then
+				ipset_status timecontrol_blacklist6
+				status=$?
+				[ "$status" -le 1 ] || {
+					info "查询IPv6 ipset集合失败，保留所有权记录"
+					return 1
+				}
+				ipset6=$status
+			fi
+
+			# 所有查询均成功后，再按所有权记录清理对象。
+			if [ "$rule4_forward" -eq 0 ]; then
+				remove_iptables_rule "$bin_iptables" FORWARD timecontrol_blacklist || failed=1
+			fi
+			if [ "$rule6_forward" -eq 0 ]; then
+				remove_iptables_rule "$bin_ip6tables" FORWARD timecontrol_blacklist6 || failed=1
+			fi
+			if [ "$rule4_input" -eq 0 ]; then
+				remove_iptables_rule "$bin_iptables" INPUT timecontrol_blacklist || failed=1
+			fi
+			if [ "$rule6_input" -eq 0 ]; then
+				remove_iptables_rule "$bin_ip6tables" INPUT timecontrol_blacklist6 || failed=1
 			fi
 
 			if [ "$failed" -eq 0 ]; then
-				if fw_has ipset4 && ipset list timecontrol_blacklist >/dev/null 2>&1; then
-					ipset destroy timecontrol_blacklist || failed=1
+				if [ "$ipset4" -eq 0 ]; then
+					"$bin_ipset" destroy timecontrol_blacklist || failed=1
 				fi
-
-				if fw_has ipset6 && ipset list timecontrol_blacklist6 >/dev/null 2>&1; then
-					ipset destroy timecontrol_blacklist6 || failed=1
+				if [ "$failed" -eq 0 ] && [ "$ipset6" -eq 0 ]; then
+					"$bin_ipset" destroy timecontrol_blacklist6 || failed=1
 				fi
 			fi
 			;;
@@ -545,15 +618,50 @@ init_firewall() {
 	fi
 
 	if [ "$iptables_ver" -eq 1 ]; then
-		if ipset list timecontrol_blacklist >/dev/null 2>&1 ||
-			ipset list timecontrol_blacklist6 >/dev/null 2>&1 ||
-			"$bin_iptables" -C FORWARD -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null ||
-			"$bin_ip6tables" -C FORWARD -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null ||
-			"$bin_iptables" -C INPUT -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null ||
-			"$bin_ip6tables" -C INPUT -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null; then
-			info "发现未登记归属的同名ipset集合或iptables规则，拒绝覆盖"
+		local existing_sets status
+
+		existing_sets="$("$bin_ipset" list -name 2>/dev/null)" || {
+			info "读取ipset集合清单失败，拒绝初始化"
+			return 1
+		}
+
+		if printf '%s\n' "$existing_sets" |
+			grep -Fqx -e timecontrol_blacklist -e timecontrol_blacklist6; then
+			info "发现未登记归属的同名ipset集合，拒绝覆盖"
 			return 1
 		fi
+
+		iptables_rule_status "$bin_iptables" FORWARD timecontrol_blacklist
+		status=$?
+		case "$status" in
+			0) info "发现未登记归属的IPv4 FORWARD规则，拒绝覆盖"; return 1 ;;
+			1) ;;
+			*) info "查询IPv4 FORWARD规则失败，拒绝初始化"; return 1 ;;
+		esac
+
+		iptables_rule_status "$bin_ip6tables" FORWARD timecontrol_blacklist6
+		status=$?
+		case "$status" in
+			0) info "发现未登记归属的IPv6 FORWARD规则，拒绝覆盖"; return 1 ;;
+			1) ;;
+			*) info "查询IPv6 FORWARD规则失败，拒绝初始化"; return 1 ;;
+		esac
+
+		iptables_rule_status "$bin_iptables" INPUT timecontrol_blacklist
+		status=$?
+		case "$status" in
+			0) info "发现未登记归属的IPv4 INPUT规则，拒绝覆盖"; return 1 ;;
+			1) ;;
+			*) info "查询IPv4 INPUT规则失败，拒绝初始化"; return 1 ;;
+		esac
+
+		iptables_rule_status "$bin_ip6tables" INPUT timecontrol_blacklist6
+		status=$?
+		case "$status" in
+			0) info "发现未登记归属的IPv6 INPUT规则，拒绝覆盖"; return 1 ;;
+			1) ;;
+			*) info "查询IPv6 INPUT规则失败，拒绝初始化"; return 1 ;;
+		esac
 
 		fw_create_state iptables || return 1
 
