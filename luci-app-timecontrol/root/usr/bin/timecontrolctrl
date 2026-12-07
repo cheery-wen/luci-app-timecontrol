@@ -1,4 +1,3 @@
-
 #!/bin/sh
 
 # Copyright (C) 2006 OpenWrt.org
@@ -45,7 +44,9 @@ config_t_get() {
 
 # 获取启用设备
 get_enabled_devices() {
-    uci show $NAME 2>/dev/null | grep "enable='1'" | grep "device" | grep -oE '\[.*?\]' | grep -o '[0-9]' | sort -n
+    uci show "$NAME" 2>/dev/null |
+        sed -n "s/^${NAME}\.@device\[\([0-9][0-9]*\)\]\.enable='1'$/\1/p" |
+        sort -n
 }
 
 # 时间检查函数
@@ -69,7 +70,7 @@ is_weekday_in_range() {
     local current_weekday=$(date +%u)
 
     [ "$configured_weekdays" = "0" ] && return 0
-    
+
     for ww in $(echo $configured_weekdays | sed 's/,/ /g'); do
         [ "$current_weekday" = "$ww" ] && return 0
     done
@@ -81,9 +82,9 @@ record_connection_time() {
     local target="$1"
     local action="$2"
     local timestamp=$(date +%s)
-    
+
     echo "$timestamp,$target,$action" >> "$CONNECTION_LOG"
-    
+
     if [ "$action" = "connect" ]; then
         if ! grep -q "^$target," "$DURATION_DB" 2>/dev/null; then
             echo "$target,$timestamp,0,0" >> "$DURATION_DB"
@@ -94,10 +95,10 @@ record_connection_time() {
             local last_connect=$(grep "^$target," "$DURATION_DB" | cut -d',' -f2)
             local total_used=$(grep "^$target," "$DURATION_DB" | cut -d',' -f3)
             local last_reset=$(grep "^$target," "$DURATION_DB" | cut -d',' -f4)
-            
+
             local session_duration=$((timestamp - last_connect))
             local new_total=$((total_used + session_duration))
-            
+
             sed -i "/^$target,/d" "$DURATION_DB"
             echo "$target,$timestamp,$new_total,$last_reset" >> "$DURATION_DB"
         fi
@@ -107,16 +108,16 @@ record_connection_time() {
 get_connection_time() {
     local target="$1"
     local current_time=$(date +%s)
-    
+
     if grep -q "^$target," "$DURATION_DB" 2>/dev/null; then
         local last_connect=$(grep "^$target," "$DURATION_DB" | cut -d',' -f2)
         local total_used=$(grep "^$target," "$DURATION_DB" | cut -d',' -f3)
-        
+
         if tail -n 5 "$CONNECTION_LOG" 2>/dev/null | grep -q "^[0-9]*,$target,connect$"; then
             local session_duration=$((current_time - last_connect))
             total_used=$((total_used + session_duration))
         fi
-        
+
         echo "$total_used"
     else
         echo "0"
@@ -128,12 +129,12 @@ should_reset_duration() {
     local target="$1"
     local reset_cycle="$2"
     local last_reset_file="$DURATION_DIR/last_reset_$target"
-    
+
     [ ! -f "$last_reset_file" ] && return 0
-    
+
     local last_reset=$(cat "$last_reset_file" 2>/dev/null)
     local current_time=$(date +%s)
-    
+
     case "$reset_cycle" in
         "daily")
             local last_date=$(date -d "@$last_reset" +%Y%m%d 2>/dev/null || echo "0")
@@ -160,14 +161,14 @@ reset_duration_counter() {
     local target="$1"
     local reset_cycle="$2"
     local current_time=$(date +%s)
-    
+
     if grep -q "^$target," "$DURATION_DB" 2>/dev/null; then
         sed -i "/^$target,/d" "$DURATION_DB"
     fi
-    
+
     echo "$target,$current_time,0,$current_time" >> "$DURATION_DB"
     echo "$current_time" > "$DURATION_DIR/last_reset_$target"
-    
+
     info "重置时长: $target (周期: $reset_cycle)"
 }
 
@@ -177,13 +178,13 @@ check_device_control() {
     local target=$(config_t_get device mac "$id")
     local time_mode=$(config_t_get device time_mode "$id" "period")
     local weekdays=$(config_t_get device week "$id" "0")
-    
+
     # 检查星期
     is_weekday_in_range "$weekdays" || {
         dbg "星期不允许: $target"
         return 1
     }
-    
+
     case "$time_mode" in
         "period")
             local start_time=$(config_t_get device timestart "$id" "00:00")
@@ -195,29 +196,29 @@ check_device_control() {
             dbg "时间段内: $target"
             return 0
             ;;
-            
+
         "duration")
             local duration=$(config_t_get device duration "$id" "60")
             local reset_cycle=$(config_t_get device reset_cycle "$id" "daily")
-            
+
             # 重置检查
             if should_reset_duration "$target" "$reset_cycle"; then
                 reset_duration_counter "$target" "$reset_cycle"
             fi
-            
+
             # 记录连接
             local last_action=$(grep ",$target," "$CONNECTION_LOG" 2>/dev/null | tail -1 | cut -d',' -f3)
             if [ "$last_action" != "connect" ]; then
                 record_connection_time "$target" "connect"
             fi
-            
+
             # 检查时长
             local used_seconds=$(get_connection_time "$target")
             local used_minutes=$((used_seconds / 60))
             local max_minutes=$duration
-            
+
             dbg "时长检查: $target 已用=${used_minutes}分钟, 限制=${max_minutes}分钟"
-            
+
             if [ "$used_minutes" -ge "$max_minutes" ]; then
                 dbg "已超时: $target"
                 return 1
@@ -225,46 +226,46 @@ check_device_control() {
             dbg "未超时: $target"
             return 0
             ;;
-            
+
         "combined")
             local start_time=$(config_t_get device timestart "$id" "00:00")
             local end_time=$(config_t_get device timeend "$id" "00:00")
             local use_duration=$(config_t_get device use_duration "$id" "0")
-            
+
             # 时间段检查
             is_time_in_range "$start_time" "$end_time" || {
                 dbg "时间段外: $target"
                 return 1
             }
-            
+
             # 时长检查
             if [ "$use_duration" = "1" ]; then
                 local duration=$(config_t_get device duration "$id" "60")
                 local reset_cycle=$(config_t_get device reset_cycle "$id" "daily")
-                
+
                 if should_reset_duration "$target" "$reset_cycle"; then
                     reset_duration_counter "$target" "$reset_cycle"
                 fi
-                
+
                 local last_action=$(grep ",$target," "$CONNECTION_LOG" 2>/dev/null | tail -1 | cut -d',' -f3)
                 if [ "$last_action" != "connect" ]; then
                     record_connection_time "$target" "connect"
                 fi
-                
+
                 local used_seconds=$(get_connection_time "$target")
                 local used_minutes=$((used_seconds / 60))
                 local max_minutes=$duration
-                
+
                 if [ "$used_minutes" -ge "$max_minutes" ]; then
                     dbg "时间段内但已超时: $target"
                     return 1
                 fi
             fi
-            
+
             dbg "时间段内允许: $target"
             return 0
             ;;
-            
+
         *)
             # 默认时间段控制
             local start_time=$(config_t_get device timestart "$id" "00:00")
@@ -281,15 +282,15 @@ update_device_status() {
     local should_allow="$2"  # 0=允许, 1=禁止
     local target=$(config_t_get device mac "$id")
     local comment=$(config_t_get device comment "$id" "设备$id")
-    
+
     # 检查当前状态
     local current_blocked=0
     if [ -f "$IDLIST" ] && grep -q "!${id}!" "$IDLIST" 2>/dev/null; then
         current_blocked=1
     fi
-    
+
     dbg "设备状态: $target, 应该允许=$should_allow, 当前阻止=$current_blocked"
-    
+
     if [ "$should_allow" -eq 0 ]; then
         # 应该允许
         if [ "$current_blocked" -eq 1 ]; then
@@ -319,15 +320,15 @@ main_loop() {
     init_dirs
     while :; do
         dbg "开始检查设备"
-        [ `uci show $NAME 2>/dev/null | grep "enable='1'" | grep "device" | grep -oE '\[.*?\]' | grep -o '[0-9]' | sort -n | wc -l` eq 0 ] && timecontrol stop && break
+        [ -z "$(get_enabled_devices)" ] && timecontrol stop && break
         for id in $(get_enabled_devices); do
             if check_device_control "$id"; then
                 update_device_status "$id" 0  # 允许
             else
-                update_device_status "$id" 1  # 阻止
+                update_device_status "$id" 1  # 禁止
             fi
         done
-        
+
         sleep 60
     done
 }
