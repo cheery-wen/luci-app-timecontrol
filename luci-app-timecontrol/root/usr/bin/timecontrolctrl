@@ -438,8 +438,9 @@ should_reset_duration() {
 			current_date="$(date +%Y%m%d)"
 			;;
 		weekly)
-			last_date="$(date -d "@$last_reset" +%Y%W 2>/dev/null)" || return 2
-			current_date="$(date +%Y%W)"
+			# 使用 ISO 周年和周数，避免跨年时同一周被提前重置。
+			last_date="$(date -d "@$last_reset" +%G%V 2>/dev/null)" || return 2
+			current_date="$(date +%G%V)"
 			;;
 		monthly)
 			last_date="$(date -d "@$last_reset" +%Y%m 2>/dev/null)" || return 2
