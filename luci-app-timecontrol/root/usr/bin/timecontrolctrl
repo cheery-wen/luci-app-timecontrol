@@ -1,3 +1,4 @@
+
 #!/bin/sh
 
 # Copyright (C) 2006 OpenWrt.org
@@ -296,37 +297,43 @@ get_connection_time() {
 should_reset_duration() {
     local target="$1"
     local reset_cycle="$2"
-    local last_reset_file="$DURATION_DIR/last_reset_$target"
-
-    [ ! -f "$last_reset_file" ] && return 0
-
     local last_reset
-    last_reset=$(cat "$last_reset_file" 2>/dev/null)
+    local last_date
+    local current_date
+
+    case "$reset_cycle" in
+        daily|weekly|monthly)
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+
+    last_reset=$(awk -F',' -v target="$target" \
+        '$1 == target { value=$4 } END { print value }' \
+        "$DURATION_DB" 2>/dev/null)
+
+    case "$last_reset" in
+        ''|*[!0-9]*)
+            return 0
+            ;;
+    esac
 
     case "$reset_cycle" in
         daily)
-            local last_date
-            last_date=$(date -d "@$last_reset" +%Y%m%d 2>/dev/null || echo "0")
-            local current_date
+            last_date=$(date -d "@$last_reset" +%Y%m%d 2>/dev/null) || return 1
             current_date=$(date +%Y%m%d)
             [ "$last_date" != "$current_date" ]
             ;;
         weekly)
-            local last_week
-            last_week=$(date -d "@$last_reset" +%Y%W 2>/dev/null || echo "0")
-            local current_week
-            current_week=$(date +%Y%W)
-            [ "$last_week" != "$current_week" ]
+            last_date=$(date -d "@$last_reset" +%Y%W 2>/dev/null) || return 1
+            current_date=$(date +%Y%W)
+            [ "$last_date" != "$current_date" ]
             ;;
         monthly)
-            local last_month
-            last_month=$(date -d "@$last_reset" +%Y%m 2>/dev/null || echo "0")
-            local current_month
-            current_month=$(date +%Y%m)
-            [ "$last_month" != "$current_month" ]
-            ;;
-        *)
-            return 1
+            last_date=$(date -d "@$last_reset" +%Y%m 2>/dev/null) || return 1
+            current_date=$(date +%Y%m)
+            [ "$last_date" != "$current_date" ]
             ;;
     esac
 }
@@ -338,11 +345,9 @@ reset_duration_counter() {
     local current_time
     local last_action
     local tmp_file="$DURATION_DB.tmp"
-    local last_reset_file="$DURATION_DIR/last_reset_$target"
 
     current_time=$(date +%s)
 
-    # 优先从数据库读取状态；旧版四字段记录则从连接日志兼容恢复
     last_action=$(get_db_action "$target")
 
     if [ -z "$last_action" ]; then
@@ -354,14 +359,12 @@ reset_duration_counter() {
         *) last_action="" ;;
     esac
 
-    # 按第一字段精确匹配，避免 IP 地址中的点号被当成正则通配符
     awk -F',' -v target="$target" \
         '$1 != target { print }' "$DURATION_DB" > "$tmp_file" || {
         rm -f "$tmp_file"
         return 1
     }
 
-    # 重置后从当前时刻开始新周期，保留原有连接状态
     echo "$target,$current_time,0,$current_time,$last_action" >> "$tmp_file" || {
         rm -f "$tmp_file"
         return 1
@@ -369,11 +372,6 @@ reset_duration_counter() {
 
     mv "$tmp_file" "$DURATION_DB" || {
         rm -f "$tmp_file"
-        return 1
-    }
-
-    echo "$current_time" > "$last_reset_file" || {
-        info "重置时间标记写入失败: $target"
         return 1
     }
 
