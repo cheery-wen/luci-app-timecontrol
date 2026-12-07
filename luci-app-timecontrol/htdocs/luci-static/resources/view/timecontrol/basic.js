@@ -1,4 +1,3 @@
-
 // SPDX-License-Identifier: Apache-2.0
 /*
  * Copyright (C) 2022-2026 sirpdboy <herboy2008@gmail.com>
@@ -129,9 +128,9 @@ return view.extend({
             _('Users can limit their internet usage time through MAC and IP, with available IP ranges such as 192.168.110.00 to 192.168.10.200') + '<br/>' +
             _('黑名单模式时间控制方式:') + '<br/>' +
             _('1. 时间段控制: 指定的机器在设定时间段内可以上网，其他时间不能上网') + '<br/>' +
-            _('2. 允许上机时长: 指定的机器上线后可以上网指定时长，超过时长后不能上网') + '<br/>' +
+            _('2. 允许上网时长: 设备处于允许上网状态时累计指定时长，达到后禁止上网') + '<br/>' +
             _('3. 组合控制: 在时间段内+时长限制（在允许的时间段内限制上网时长）') + '<br/>' +
-            _('Suggested feedback:') + ' <a href="https://github.com/sirpdboy/luci-app-timecontrol.git" target="_blank">GitHub @timecontrol</a>');
+            _('Suggested feedback:') + ' <a href="https://github.com/cheery-wen/luci-app-timecontrol" target="_blank">GitHub @timecontrol</a>');
 
         s = m.section(form.TypedSection);
         s.anonymous = true;
@@ -296,7 +295,7 @@ return view.extend({
         o.datatype = 'min(1)';
         o.depends({ 'time_mode': 'duration', '!contains': true });
         o.depends({ 'time_mode': 'combined', '!contains': true });
-        o.description = _('设备上线后允许上网的分钟数，超过后将被禁止上网');
+        o.description = _('设备处于允许上网状态时累计时长，达到设定时长后禁止上网');
 
         // 重置周期
         o = s.option(cbiRichListValue, 'reset_cycle', _('Reset Cycle'));
