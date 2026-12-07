@@ -87,8 +87,6 @@ msgstr "00:00"
 msgid "Stop Control Time"
 msgstr "控制结束时间"
 
-msgstr "控制结束时间"
-
 msgid "Week Day (1~7)"
 msgstr "星期（1~7）"
 
