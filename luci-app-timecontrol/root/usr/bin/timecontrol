@@ -842,16 +842,24 @@ del_target() {
 				return 1
 			}
 
-			# 按完整元素匹配，避免地址子串造成误判。
+			# 按完整元素匹配，支持 nft 输出的多行 elements 列表。
 			if printf '%s\n' "$contents" | awk -v wanted="$value" '
-				/elements[[:space:]]*=/ {
+				{
 					line=$0
-					sub(/^.*elements[[:space:]]*=[[:space:]]*/, "", line)
+					if (!in_elements) {
+						if (line !~ /elements[[:space:]]*=/)
+							next
+						sub(/^.*elements[[:space:]]*=[[:space:]]*/, "", line)
+						in_elements=1
+					}
 					gsub(/[{},]/, " ", line)
 					n=split(line, items, /[[:space:]]+/)
 					for (i=1; i<=n; i++) {
-						if (items[i] == wanted) found=1
+						if (items[i] == wanted)
+							found=1
 					}
+					if ($0 ~ /}/)
+						in_elements=0
 				}
 				END { exit(found ? 0 : 1) }
 			'; then
