@@ -352,6 +352,7 @@ remove_iptables_rule() {
 
 stop_firewall() {
 	local backend failed=0
+	local nft_tables
 
 	[ -e "$FW_STATE" ] || {
 		rm -f "$IDLIST"
@@ -372,8 +373,16 @@ stop_firewall() {
 				return 1
 			}
 
-			if fw_has nft_table && nft list table inet timecontrol >/dev/null 2>&1; then
-				nft delete table inet timecontrol || failed=1
+			if fw_has nft_table; then
+				nft_tables="$("$bin_nft" list tables 2>/dev/null)" || {
+					info "读取nftables表清单失败，保留所有权记录"
+					return 1
+				}
+
+				if printf '%s\n' "$nft_tables" |
+					grep -Fqx 'table inet timecontrol'; then
+					"$bin_nft" delete table inet timecontrol || failed=1
+				fi
 			fi
 			;;
 
