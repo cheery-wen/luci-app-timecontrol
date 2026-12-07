@@ -108,6 +108,7 @@ remove_blocked_id() {
     return 0
 }
 
+# 开始时间包含，结束时间不包含；相同时间表示全天允许
 is_time_in_range() {
     local start_time="$1"
     local end_time="$2"
@@ -118,14 +119,15 @@ is_time_in_range() {
     if [ "$start_time" = "$end_time" ]; then
         return 0
     elif [ "$start_time" \< "$end_time" ]; then
-        [ "$current_time" \> "$start_time" ] &&
-            [ "$current_time" \< "$end_time" ] && return 0
+        [ "$current_time" \> "$start_time" ] ||
+            [ "$current_time" = "$start_time" ] || return 1
+
+        [ "$current_time" \< "$end_time" ]
     else
         [ "$current_time" \> "$start_time" ] ||
-            [ "$current_time" \< "$end_time" ] && return 0
+            [ "$current_time" = "$start_time" ] ||
+            [ "$current_time" \< "$end_time" ]
     fi
-
-    return 1
 }
 
 is_weekday_in_range() {
