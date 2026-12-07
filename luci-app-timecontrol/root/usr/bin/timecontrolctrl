@@ -8,9 +8,10 @@ NAME="timecontrol"
 LOG_FILE="/var/log/timecontrol.log"
 DEBUG=0
 
-DURATION_DIR="/var/lib/timecontrol"
+DURATION_DIR="/etc/timecontrol"
 DURATION_DB="$DURATION_DIR/duration.db"
-CONNECTION_LOG="$DURATION_DIR/connections.log"
+LEGACY_DURATION_DB="/var/lib/timecontrol/duration.db"
+CONNECTION_LOG="/var/log/timecontrol-connections.log"
 TARGETS_FILE="/var/timecontrol.targets"
 ACTIVE_TARGETS_FILE="/var/run/timecontrol.active-targets"
 
@@ -40,7 +41,14 @@ is_uint() {
 }
 
 init_dirs() {
-	mkdir -p "$DURATION_DIR" /var/run || return 1
+	mkdir -p "$DURATION_DIR" /var/run /var/log || return 1
+
+	# 迁移旧版易失目录中的数据；仅在新数据库不存在或为空时迁移。
+	if [ -s "$LEGACY_DURATION_DB" ] &&
+		{ [ ! -s "$DURATION_DB" ] || [ ! -f "$DURATION_DB" ]; }; then
+		cp "$LEGACY_DURATION_DB" "${DURATION_DB}.migration" || return 1
+		mv "${DURATION_DB}.migration" "$DURATION_DB" || return 1
+	fi
 
 	[ -f "$DURATION_DB" ] || : > "$DURATION_DB" || return 1
 	[ -f "$CONNECTION_LOG" ] || : > "$CONNECTION_LOG" || return 1
