@@ -258,39 +258,112 @@ flush_connections() {
 	return 0
 }
 
+rollback_firewall_init() {
+	local failed=0
+
+	if [ "$nftables_ver" -eq 1 ]; then
+		if nft list table inet timecontrol >/dev/null 2>&1; then
+			nft delete table inet timecontrol || failed=1
+		fi
+	elif [ "$iptables_ver" -eq 1 ]; then
+		remove_iptables_rule "$bin_iptables" FORWARD timecontrol_blacklist || failed=1
+		remove_iptables_rule "$bin_iptables" INPUT timecontrol_blacklist || failed=1
+		remove_iptables_rule "$bin_ip6tables" FORWARD timecontrol_blacklist6 || failed=1
+		remove_iptables_rule "$bin_ip6tables" INPUT timecontrol_blacklist6 || failed=1
+
+		ipset destroy timecontrol_blacklist 2>/dev/null || true
+		ipset destroy timecontrol_blacklist6 2>/dev/null || true
+	fi
+
+	if [ "$failed" -ne 0 ]; then
+		info "防火墙初始化失败后的回滚未能全部完成，请检查防火墙状态"
+		return 1
+	fi
+
+	info "已清理初始化失败时创建的防火墙状态"
+	return 0
+}
+
+init_firewall_failed() {
+	local message="$1"
+
+	info "$message"
+	rollback_firewall_init || info "初始化失败回滚过程存在错误"
+	return 1
+}
+
 init_firewall() {
 	info "初始化防火墙规则"
 
 	if [ "$nftables_ver" -eq 1 ]; then
 		if nft list table inet timecontrol >/dev/null 2>&1; then
-			nft delete table inet timecontrol || return 1
+			nft delete table inet timecontrol || {
+				init_firewall_failed "删除旧nftables表失败"
+				return 1
+			}
 		fi
 
-		nft add table inet timecontrol || return 1
+		nft add table inet timecontrol || {
+			init_firewall_failed "创建nftables表失败"
+			return 1
+		}
 
 		nft add chain inet timecontrol forward \
-			'{ type filter hook forward priority -100; policy accept; }' || return 1
+			'{ type filter hook forward priority -100; policy accept; }' || {
+			init_firewall_failed "创建nftables forward链失败"
+			return 1
+		}
 
 		nft add set inet timecontrol blacklist \
-			'{ type ipv4_addr; flags interval; }' || return 1
+			'{ type ipv4_addr; flags interval; }' || {
+			init_firewall_failed "创建IPv4 nftables集合失败"
+			return 1
+		}
 
 		nft add set inet timecontrol blacklist6 \
-			'{ type ipv6_addr; flags interval; }' || return 1
+			'{ type ipv6_addr; flags interval; }' || {
+			init_firewall_failed "创建IPv6 nftables集合失败"
+			return 1
+		}
 
 		nft add set inet timecontrol blacklist_mac \
-			'{ type ether_addr; }' || return 1
+			'{ type ether_addr; }' || {
+			init_firewall_failed "创建MAC nftables集合失败"
+			return 1
+		}
 
-		nft add rule inet timecontrol forward ip saddr @blacklist drop || return 1
-		nft add rule inet timecontrol forward ip6 saddr @blacklist6 drop || return 1
-		nft add rule inet timecontrol forward ether saddr @blacklist_mac drop || return 1
+		nft add rule inet timecontrol forward ip saddr @blacklist drop || {
+			init_firewall_failed "创建IPv4 forward规则失败"
+			return 1
+		}
+		nft add rule inet timecontrol forward ip6 saddr @blacklist6 drop || {
+			init_firewall_failed "创建IPv6 forward规则失败"
+			return 1
+		}
+		nft add rule inet timecontrol forward ether saddr @blacklist_mac drop || {
+			init_firewall_failed "创建MAC forward规则失败"
+			return 1
+		}
 
 		if [ "$StrongCHAIN" -eq 1 ]; then
 			nft add chain inet timecontrol input \
-				'{ type filter hook input priority -100; policy accept; }' || return 1
+				'{ type filter hook input priority -100; policy accept; }' || {
+				init_firewall_failed "创建nftables input链失败"
+				return 1
+			}
 
-			nft add rule inet timecontrol input ip saddr @blacklist drop || return 1
-			nft add rule inet timecontrol input ip6 saddr @blacklist6 drop || return 1
-			nft add rule inet timecontrol input ether saddr @blacklist_mac drop || return 1
+			nft add rule inet timecontrol input ip saddr @blacklist drop || {
+				init_firewall_failed "创建IPv4 input规则失败"
+				return 1
+			}
+			nft add rule inet timecontrol input ip6 saddr @blacklist6 drop || {
+				init_firewall_failed "创建IPv6 input规则失败"
+				return 1
+			}
+			nft add rule inet timecontrol input ether saddr @blacklist_mac drop || {
+				init_firewall_failed "创建MAC input规则失败"
+				return 1
+			}
 		fi
 
 		info "nftables初始化完成"
@@ -298,24 +371,48 @@ init_firewall() {
 	fi
 
 	if [ "$iptables_ver" -eq 1 ]; then
-		ipset create timecontrol_blacklist hash:net -exist || return 1
-		ipset flush timecontrol_blacklist || return 1
+		ipset create timecontrol_blacklist hash:net -exist || {
+			init_firewall_failed "创建IPv4 ipset集合失败"
+			return 1
+		}
+		ipset flush timecontrol_blacklist || {
+			init_firewall_failed "清空IPv4 ipset集合失败"
+			return 1
+		}
 
-		ipset create timecontrol_blacklist6 hash:net family inet6 -exist || return 1
-		ipset flush timecontrol_blacklist6 || return 1
+		ipset create timecontrol_blacklist6 hash:net family inet6 -exist || {
+			init_firewall_failed "创建IPv6 ipset集合失败"
+			return 1
+		}
+		ipset flush timecontrol_blacklist6 || {
+			init_firewall_failed "清空IPv6 ipset集合失败"
+			return 1
+		}
 
 		iptables -C FORWARD -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null ||
-			iptables -I FORWARD -m set --match-set timecontrol_blacklist src -j DROP || return 1
+			iptables -I FORWARD -m set --match-set timecontrol_blacklist src -j DROP || {
+				init_firewall_failed "创建IPv4 FORWARD规则失败"
+				return 1
+			}
 
 		ip6tables -C FORWARD -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null ||
-			ip6tables -I FORWARD -m set --match-set timecontrol_blacklist6 src -j DROP || return 1
+			ip6tables -I FORWARD -m set --match-set timecontrol_blacklist6 src -j DROP || {
+				init_firewall_failed "创建IPv6 FORWARD规则失败"
+				return 1
+			}
 
 		if [ "$StrongCHAIN" -eq 1 ]; then
 			iptables -C INPUT -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null ||
-				iptables -I INPUT -m set --match-set timecontrol_blacklist src -j DROP || return 1
+				iptables -I INPUT -m set --match-set timecontrol_blacklist src -j DROP || {
+					init_firewall_failed "创建IPv4 INPUT规则失败"
+					return 1
+				}
 
 			ip6tables -C INPUT -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null ||
-				ip6tables -I INPUT -m set --match-set timecontrol_blacklist6 src -j DROP || return 1
+				ip6tables -I INPUT -m set --match-set timecontrol_blacklist6 src -j DROP || {
+					init_firewall_failed "创建IPv6 INPUT规则失败"
+					return 1
+				}
 		fi
 
 		info "iptables初始化完成"
