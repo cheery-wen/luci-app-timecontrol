@@ -1,4 +1,3 @@
-
 include $(TOPDIR)/rules.mk
 
 THEME_NAME:=timecontrol
@@ -20,6 +19,7 @@ endef
 
 define Package/$(PKG_NAME)/conffiles
 /etc/config/timecontrol
+/etc/timecontrol/duration.db
 endef
 
 include $(TOPDIR)/feeds/luci/luci.mk
