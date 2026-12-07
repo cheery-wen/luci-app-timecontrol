@@ -1,105 +1,211 @@
+LuCI App TimeControl
 
+OpenWrt 上网时间控制插件，用于管理指定网络设备的上网时间。
 
-## 访问数：![hello](https://views.whatilearened.today/views/github/sirpdboy/deplives.svg)[![](https://img.shields.io/badge/TG群-点击加入-FFFFFF.svg)](https://t.me/joinchat/AAAAAEpRF88NfOK5vBXGBQ)
+本仓库基于 "sirpdboy/luci-app-timecontrol" (https://github.com/sirpdboy/luci-app-timecontrol) 源码整理和维护，保留原作者版权信息，并针对当前源码进行了兼容性和稳定性方面的调整。
 
-[timecontrol 上网时间控制插件](https://github.com/sirpdboy/luci-app-timecontrol)
+当前源码版本： 3.2.4
 
-<p align="center">
-<a href="https://openwrt.org"><img alt="OpenWrt" src="https://img.shields.io/badge/OpenWrt-%E2%89%A519.07-ff0000?logo=openwrt&logoColor=white"></a>
-<a href="https://www.google.com/chrome/"><img alt="Chrome" src="https://img.shields.io/badge/Chrome-%E2%89%A5111-4285F3?logo=googlechrome&logoColor=white"></a>
-<a href="https://www.apple.com/safari/"><img alt="Safari" src="https://img.shields.io/badge/Safari-%E2%89%A516.4-000000?logo=safari&logoColor=white"></a>
-<a href="https://www.mozilla.org/firefox/"><img alt="Firefox" src="https://img.shields.io/badge/Firefox-%E2%89%A5128-FF7138?logo=firefoxbrowser&logoColor=white"></a>
-<a target="_blank" href="https://github.com/sirpdboy/luci-app-timecontrol/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/sirpdboy/luci-app-timecontrol"></a>
-<a href="https://github.com/sirpdboy/luci-app-timecontrol/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/sirpdboy/luci-app-timecontrol/total"></a>
-</p>
+维护仓库： https://github.com/cheery-wen/luci-app-timecontrol
 
-![screenshots](https://raw.githubusercontent.com/sirpdboy/openwrt/master/doc/说明1.jpg)
+---
 
-请 **认真阅读完毕** 本页面，本页面包含注意事项和如何使用。
+功能介绍
 
-## 功能说明：
+1. 设备上网控制
 
-### 2025.12.28 上网时间控制js版 v3.2.1 为方便统一名字用回luci-app-timecontrol
+- 支持通过 IPv4 地址控制设备。
+- 支持 IPv4 地址段和 CIDR 地址。
+- 支持通过 MAC 地址控制设备。
+- 支持 IPv6 地址及 CIDR 地址。
+- 支持添加、编辑和删除设备控制规则。
+- 支持单独启用或停用设备规则。
 
-- 1.升级JS版本，全新整理制作。
-- 2.修复NFT模式上个版本无法使用问题
-- 3.增加日志显示功能，实时显示增加或者删除的机器限制等。
-- 4.增加普通管制功能。
-- 5.增强强力管控力度，增加即时断开功能。
+2. 时间控制模式
 
-- 1. Upgrade the JS version and completely reorganize and produce it.
-- 2. Fix the issue that the previous version of NFT mode was unusable
-- 3. Add a log display function to show in real-time any additions or deletions of machine restrictions.
-- 4. Add general control functions.
-- 5. Enhance strong control measures and add an instant disconnection function.
+支持三种控制模式：
 
-### 上网时间控制NFT版2.0.2版
+模式| 说明
+时间段控制| 在指定时间段内允许设备上网
+时长控制| 设备累计使用达到指定时长后限制上网
+组合控制| 同时使用时间段和上网时长限制
 
-#### 专门针对24.10分支，适配NFT的上网时间控制插件。21.04NFT版名字：luci-app-nft-timecontrol 2.X，18.06名字：luci-app-timecontrol 1.X（早期几年前做的版本）
+时长控制支持以下重置周期：
 
-## 编译使用方法
+- 每日重置
+- 每周重置
+- 每月重置
+- 永不自动重置
 
-将luci-app-timecontrol添加至 LEDE/OpenWRT 源码的方法。
+3. 防火墙控制
 
-### 下载源码方法一：
+- 自动检测可用的防火墙后端。
+- 支持 nftables。
+- 保留 iptables / ipset 后端处理逻辑。
+- 支持普通控制（FORWARD）。
+- 支持强力控制（INPUT + FORWARD）。
+- 通过 conntrack 清理相关连接，帮助限制规则及时生效。
 
-编辑源码文件夹根目录feeds.conf.default并加入如下内容：
+注意：强力控制可能同时阻止受控设备访问路由器本机服务，请谨慎使用。
 
-```bash
-# feeds获取源码：
-src-git timecontrol https://github.com/sirpdboy/luci-app-timecontrol
+4. 运行状态与日志
 
-# 更新feeds，并安装主题：
-scripts/feeds update timecontrol
-scripts/feeds install luci-app-timecontrol
-```
+- LuCI 页面显示后台服务运行状态。
+- 显示服务进程 PID。
+- 提供独立日志页面。
+- 自动刷新日志内容。
+- 支持在 LuCI 页面清空日志。
 
-### 下载源码方法二：
+---
 
-```bash
-# 下载源码
-git clone https://github.com/sirpdboy/luci-app-timecontrol package/luci-app-timecontrol
+项目目录
+
+luci-app-timecontrol/
+├── .github/
+│   └── workflows/
+│       └── Build.yml
+├── README.md
+└── luci-app-timecontrol/
+    ├── Makefile
+    ├── htdocs/
+    │   └── luci-static/resources/view/timecontrol/
+    │       ├── basic.js
+    │       └── log.js
+    ├── po/
+    │   └── zh_Hans/
+    │       └── timecontrol.po
+    └── root/
+        ├── etc/
+        │   ├── config/timecontrol
+        │   ├── init.d/timecontrol
+        │   └── uci-defaults/luci-timecontrol
+        └── usr/
+            ├── bin/
+            │   ├── timecontrol
+            │   ├── timecontrol-log
+            │   └── timecontrolctrl
+            ├── libexec/
+            │   └── timecontrol-call
+            └── share/
+                ├── luci/menu.d/
+                │   └── luci-app-timecontrol.json
+                └── rpcd/acl.d/
+                    └── luci-app-timecontrol.json
+
+软件依赖
+
+Makefile 中声明的依赖：
+
+- "luci-base"
+- "bc"
+- "nftables"
+- "bash"
+- "conntrack"
+
+软件包名称："luci-app-timecontrol"
+
+软件包版本："3.2.4"
+
+软件包架构："all"
+
+---
+
+编译方法
+
+本仓库采用独立目录结构，真正的 OpenWrt 软件包位于：
+
+luci-app-timecontrol/
+
+方法一：集成到 OpenWrt 源码
+
+在 OpenWrt 源码根目录执行：
+
+git clone https://github.com/cheery-wen/luci-app-timecontrol.git luci-app-timecontrol-src
+
+mkdir -p package/luci-app-timecontrol
+
+cp -a luci-app-timecontrol-src/luci-app-timecontrol/. package/luci-app-timecontrol/
+
+rm -rf luci-app-timecontrol-src
+
+进入配置菜单：
+
 make menuconfig
-```
 
-### 配置菜单
+选择：
 
-```bash
-make menuconfig
-# 找到 LuCI -> Applications，选择 luci-app-timecontrol
-```
+LuCI
+  └── Applications
+      └── luci-app-timecontrol
 
-### 编译
+保存配置后编译：
 
-```bash
-# 编译固件
 make package/luci-app-timecontrol/compile V=s
-```
 
-## 说明
+方法二：GitHub Actions
 
-源码来源：https://github.com/sirpdboy/luci-app-timecontrol
+仓库提供 GitHub Actions 自动构建工作流。
 
-- 你可以随意使用其中的源码，但请注明出处。
+进入仓库：
 
-![screenshots](https://raw.githubusercontent.com/sirpdboy/openwrt/master/doc/说明2.jpg)
+Actions → Build Packages → Run workflow
 
-## 界面
+当前工作流配置了 OpenWrt 24.10 和 SNAPSHOT 构建目标，以及多个常见处理器架构。
 
-![screenshots](./doc/timecontrol1.png)
+注意：工作流中的构建目标不代表已经完成 OpenWrt 25.12.6 的编译和运行验证。
 
-![screenshots](./doc/timecontrol2.png)
+---
 
-# My other project
+安装与使用
 
-- 路由安全看门狗：https://github.com/sirpdboy/luci-app-watchdog
-- 网络速度测试：https://github.com/sirpdboy/luci-app-netspeedtest
-- 计划任务插件：https://github.com/sirpdboy/luci-app-taskplan
-- 关机功能插件：https://github.com/sirpdboy/luci-app-poweroffdevice
-- opentopd主题：https://github.com/sirpdboy/luci-theme-opentopd
-- kucat酷猫主题：https://github.com/sirpdboy/luci-theme-kucat
-- NFT版上网时间控制插件：https://github.com/sirpdboy/luci-app-timecontrol
+编译生成软件包后，将对应的 "luci-app-timecontrol" 软件包安装到路由器。
 
-## 捐助
+安装后进入 LuCI：
 
-![screenshots](https://raw.githubusercontent.com/sirpdboy/openwrt/master/doc/说明3.jpg)
+服务 → Time Control
+
+基础页面用于配置设备和上网时间规则。
+
+日志页面用于查看运行记录及清空日志。
+
+后台服务由 "/etc/init.d/timecontrol" 管理。
+
+---
+
+数据与运行机制
+
+- UCI 配置文件："/etc/config/timecontrol"
+- 运行日志："/var/log/timecontrol.log"
+- 时长统计目录："/var/lib/timecontrol/"
+- 设备阻止状态文件："/var/timecontrol.idlist"
+
+后台守护进程按周期检查设备规则，并根据配置更新防火墙状态。
+
+设备规则停用或不再需要控制时，后台会按规则清理对应的防火墙限制。
+
+---
+
+注意事项
+
+1. 建议为需要控制的设备设置固定 DHCP 地址，避免 IP 地址变化影响规则匹配。
+2. 使用 MAC 地址控制时，注意手机、平板等设备可能启用了随机 MAC。
+3. 强力控制模式会限制设备访问路由器本机服务。
+4. 请确保系统已安装对应防火墙及连接跟踪依赖。
+5. 修改规则后，请观察日志确认后台服务和防火墙规则是否正常工作。
+6. 本仓库目前尚未完成 OpenWrt 25.12.6 实际编译及设备运行验证。
+
+---
+
+源码来源与版权
+
+原始项目：
+
+https://github.com/sirpdboy/luci-app-timecontrol
+
+本仓库在原始项目基础上进行源码整理和修改。
+
+原作者版权声明予以保留。相关修改不代表原作者对本仓库的认可或背书。
+
+维护仓库
+
+https://github.com/cheery-wen/luci-app-timecontrol
