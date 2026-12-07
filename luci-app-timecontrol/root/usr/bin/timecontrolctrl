@@ -1,4 +1,3 @@
-
 #!/bin/sh
 
 # Copyright (C) 2006 OpenWrt.org
@@ -361,7 +360,12 @@ update_device_status() {
         # 应该阻止
         if [ "$current_blocked" -eq 0 ]; then
             dbg "添加阻止: $target"
-            timecontrol add "$id"
+
+            # 防火墙规则添加失败时，不更新阻止状态和连接记录
+            if ! timecontrol add "$id"; then
+                info "阻止设备失败，防火墙规则添加未成功: $comment ($target)"
+                return 1
+            fi
 
             if ! grep -q "!$id!" "$IDLIST" 2>/dev/null; then
                 echo "!$id!" >> "$IDLIST"
@@ -372,7 +376,6 @@ update_device_status() {
         fi
     fi
 }
-
 
 # 主处理循环
 main_loop() {
@@ -422,7 +425,6 @@ main_loop() {
         sleep 60
     done
 }
-
 
 # 启动
 main_loop
