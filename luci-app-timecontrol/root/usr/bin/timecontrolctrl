@@ -2,689 +2,788 @@
 
 # Copyright (C) 2006 OpenWrt.org
 # Copyright 2022-2026 sirpdboy <herboy2008@gmail.com>
+# Modified by cheery-wen
 
-NAME=timecontrol
+NAME="timecontrol"
 LOG_FILE="/var/log/timecontrol.log"
-DEBUG=1
+DEBUG=0
 
 DURATION_DIR="/var/lib/timecontrol"
 DURATION_DB="$DURATION_DIR/duration.db"
 CONNECTION_LOG="$DURATION_DIR/connections.log"
-
-IDLIST="/var/$NAME.idlist"
-STATUS_DB="$DURATION_DIR/status.db"
+TARGETS_FILE="/var/timecontrol.targets"
 
 STOP_REQUESTED=0
 
 request_stop() {
-    STOP_REQUESTED=1
+	STOP_REQUESTED=1
 }
 
 trap 'request_stop' TERM INT
 
-init_dirs() {
-    mkdir -p "$DURATION_DIR" || return 1
-    touch "$DURATION_DB" "$CONNECTION_LOG" "$STATUS_DB" 2>/dev/null || return 1
-    return 0
-}
-
 dbg() {
-    [ "$DEBUG" -eq 1 ] || return 0
-    local d
-    d="$(date '+%Y-%m-%d %H:%M:%S')"
-    echo "[$d] CTRL-DEBUG: $@" >> "$LOG_FILE"
+	[ "$DEBUG" = "1" ] || return 0
+	echo "[$(date '+%Y-%m-%d %H:%M:%S')] CTRL-DEBUG: $*" >> "$LOG_FILE"
 }
 
 info() {
-    local d
-    d="$(date '+%Y-%m-%d %H:%M:%S')"
-    echo "[$d] CTRL-INFO: $@" >> "$LOG_FILE"
+	echo "[$(date '+%Y-%m-%d %H:%M:%S')] CTRL-INFO: $*" >> "$LOG_FILE"
+	logger -t timecontrol "$*" 2>/dev/null
+}
+
+init_dirs() {
+	mkdir -p "$DURATION_DIR" || return 1
+
+	[ -f "$DURATION_DB" ] || : > "$DURATION_DB" || return 1
+	[ -f "$CONNECTION_LOG" ] || : > "$CONNECTION_LOG" || return 1
+	[ -f "$TARGETS_FILE" ] || : > "$TARGETS_FILE" || return 1
+
+	return 0
 }
 
 config_t_get() {
-    local index=${3:-0}
-    local ret
-    ret=$(uci -q get "${NAME}.@${1}[${index}].${2}")
-    echo "${ret:=$4}"
+	local section="$1"
+	local option="$2"
+	local index="${3:-0}"
+	local default="$4"
+	local value
+
+	value="$(uci -q get "${NAME}.@${section}[${index}].${option}" 2>/dev/null)"
+	printf '%s\n' "${value:-$default}"
 }
 
 get_enabled_devices() {
-    uci show "$NAME" 2>/dev/null |
-        sed -n "s/^${NAME}\.@device\[\([0-9][0-9]*\)\]\.enable='1'$/\1/p" |
-        sort -n
+	uci show "$NAME" 2>/dev/null |
+		sed -n "s/^${NAME}\.@device\[\([0-9][0-9]*\)\]\.enable='1'$/\1/p" |
+		sort -n
 }
 
-add_blocked_id() {
-    local id="$1"
-    local tmp="${IDLIST}.tmp"
-    local ret
+normalize_target() {
+	local target="$1"
 
-    touch "$IDLIST" || return 1
+	target="$(printf '%s' "$target" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
 
-    grep -Fqx "!${id}!" "$IDLIST" 2>/dev/null
-    ret=$?
-
-    [ "$ret" -eq 0 ] && return 0
-    [ "$ret" -gt 1 ] && return 1
-
-    cat "$IDLIST" > "$tmp" || {
-        rm -f "$tmp"
-        return 1
-    }
-
-    echo "!${id}!" >> "$tmp" || {
-        rm -f "$tmp"
-        return 1
-    }
-
-    mv "$tmp" "$IDLIST" || {
-        rm -f "$tmp"
-        return 1
-    }
-
-    return 0
+	case "$target" in
+		*:*:*:*:*:*)
+			printf '%s\n' "$target" | tr 'A-F' 'a-f'
+			;;
+		*)
+			printf '%s\n' "$target"
+			;;
+	esac
 }
 
-remove_blocked_id() {
-    local id="$1"
-    local tmp="${IDLIST}.tmp"
-    local ret
-
-    [ -f "$IDLIST" ] || return 0
-
-    grep -Fvx "!${id}!" "$IDLIST" > "$tmp"
-    ret=$?
-
-    if [ "$ret" -gt 1 ]; then
-        rm -f "$tmp"
-        return 1
-    fi
-
-    mv "$tmp" "$IDLIST" || {
-        rm -f "$tmp"
-        return 1
-    }
-
-    return 0
-}
-
-# 开始时间包含，结束时间不包含；相同时间表示全天允许
 is_time_in_range() {
-    local start_time="$1"
-    local end_time="$2"
-    local current_time
+	local start_time="$1"
+	local end_time="$2"
+	local current_time
 
-    current_time=$(date +%H:%M)
+	current_time="$(date +%H:%M)"
 
-    if [ "$start_time" = "$end_time" ]; then
-        return 0
-    elif [ "$start_time" \< "$end_time" ]; then
-        [ "$current_time" \> "$start_time" ] ||
-            [ "$current_time" = "$start_time" ] || return 1
+	case "$start_time:$end_time" in
+		[0-9][0-9]:[0-9][0-9]:[0-9][0-9]:[0-9][0-9]) ;;
+		*) return 1 ;;
+	esac
 
-        [ "$current_time" \< "$end_time" ]
-    else
-        [ "$current_time" \> "$start_time" ] ||
-            [ "$current_time" = "$start_time" ] ||
-            [ "$current_time" \< "$end_time" ]
-    fi
-}
+	if [ "$start_time" = "$end_time" ]; then
+		return 0
+	fi
 
-is_weekday_in_range() {
-    local configured_weekdays="$1"
-    local current_weekday="${2:-$(date +%u)}"
-    local ww
+	if [ "$start_time" \< "$end_time" ]; then
+		[ "$current_time" \> "$start_time" ] ||
+			[ "$current_time" = "$start_time" ] || return 1
 
-    [ "$configured_weekdays" = "0" ] && return 0
-
-    for ww in $(echo "$configured_weekdays" | sed 's/,/ /g'); do
-        [ "$current_weekday" = "$ww" ] && return 0
-    done
-
-    return 1
+		[ "$current_time" \< "$end_time" ]
+	else
+		[ "$current_time" \> "$start_time" ] ||
+			[ "$current_time" = "$start_time" ] ||
+			[ "$current_time" \< "$end_time" ]
+	fi
 }
 
 get_effective_weekday() {
-    local start_time="$1"
-    local end_time="$2"
-    local current_time
-    local current_weekday
+	local start_time="$1"
+	local end_time="$2"
+	local current_time
+	local weekday
 
-    current_time=$(date +%H:%M)
-    current_weekday=$(date +%u)
+	current_time="$(date +%H:%M)"
+	weekday="$(date +%u)"
 
-    if [ "$start_time" \> "$end_time" ] &&
-       [ "$current_time" \< "$end_time" ]; then
-        current_weekday=$((current_weekday - 1))
-        [ "$current_weekday" -lt 1 ] && current_weekday=7
-    fi
+	if [ "$start_time" \> "$end_time" ] &&
+		[ "$current_time" \< "$end_time" ]; then
+		weekday=$((weekday - 1))
+		[ "$weekday" -ge 1 ] || weekday=7
+	fi
 
-    echo "$current_weekday"
+	printf '%s\n' "$weekday"
+}
+
+is_weekday_in_range() {
+	local configured="$1"
+	local current="${2:-$(date +%u)}"
+	local day
+
+	[ "$configured" = "0" ] && return 0
+
+	case "$configured" in
+		*[!0-9,]*) return 1 ;;
+	esac
+
+	old_ifs="$IFS"
+	IFS=,
+	set -- $configured
+	IFS="$old_ifs"
+
+	for day in "$@"; do
+		case "$day" in
+			1|2|3|4|5|6|7)
+				[ "$day" = "$current" ] && return 0
+				;;
+			*) return 1 ;;
+		esac
+	done
+
+	return 1
+}
+
+get_db_entry() {
+	local target="$1"
+
+	awk -F',' -v target="$target" '
+		$1 == target {
+			entry=$0
+			count++
+		}
+		END {
+			if (count > 1) exit 2
+			if (count == 1) print entry
+		}
+	' "$DURATION_DB"
 }
 
 get_db_action() {
-    local target="$1"
+	local target="$1"
+	local entry
 
-    awk -F',' -v target="$target" \
-        '$1 == target { action=$5 } END { print action }' \
-        "$DURATION_DB" 2>/dev/null
+	entry="$(get_db_entry "$target")" || return 1
+	[ -n "$entry" ] || return 0
+
+	printf '%s\n' "$entry" | cut -d',' -f5
 }
 
 get_log_action() {
-    local target="$1"
+	local target="$1"
 
-    awk -F',' -v target="$target" \
-        '$2 == target { action=$3 } END { print action }' \
-        "$CONNECTION_LOG" 2>/dev/null
+	awk -F',' -v target="$target" '
+		$2 == target { action=$3 }
+		END { print action }
+	' "$CONNECTION_LOG" 2>/dev/null
 }
 
 record_connection_time() {
-    local target="$1"
-    local action="$2"
-    local timestamp
-    local last_action
-    local db_entry
-    local last_connect
-    local total_used
-    local last_reset
-    local session_duration
-    local new_total
-    local event
-    local tmp_file="$DURATION_DB.tmp"
+	local target="$1"
+	local action="$2"
+	local timestamp
+	local entry
+	local last_connect
+	local total_used
+	local last_reset
+	local last_action
+	local session_duration
+	local tmp_file="${DURATION_DB}.tmp"
+	local event
 
-    case "$action" in
-        connect|disconnect) ;;
-        *) return 1 ;;
-    esac
+	case "$action" in
+		connect|disconnect) ;;
+		*) return 1 ;;
+	esac
 
-    db_entry=$(awk -F',' -v target="$target" \
-        '$1 == target { entry=$0 } END { print entry }' \
-        "$DURATION_DB" 2>/dev/null)
+	entry="$(get_db_entry "$target")" || {
+		info "计时数据库存在重复目标记录: $target"
+		return 1
+	}
 
-    if [ -n "$db_entry" ]; then
-        total_used=$(printf '%s\n' "$db_entry" | cut -d',' -f3)
-        last_reset=$(printf '%s\n' "$db_entry" | cut -d',' -f4)
-        last_connect=$(printf '%s\n' "$db_entry" | cut -d',' -f2)
-        last_action=$(printf '%s\n' "$db_entry" | cut -d',' -f5)
-    else
-        total_used=0
-        last_reset=0
-        last_connect=0
-        last_action=""
-    fi
+	if [ -n "$entry" ]; then
+		last_connect="$(printf '%s\n' "$entry" | cut -d',' -f2)"
+		total_used="$(printf '%s\n' "$entry" | cut -d',' -f3)"
+		last_reset="$(printf '%s\n' "$entry" | cut -d',' -f4)"
+		last_action="$(printf '%s\n' "$entry" | cut -d',' -f5)"
 
-    case "$total_used" in
-        ''|*[!0-9]*) total_used=0 ;;
-    esac
+		case "$last_connect:$total_used:$last_reset" in
+			*[!0-9:]*|::*|*:)
+				info "计时记录格式错误，拒绝覆盖: $target"
+				return 1
+				;;
+		esac
 
-    case "$last_connect" in
-        ''|*[!0-9]*) last_connect=0 ;;
-    esac
+		case "$last_action" in
+			connect|disconnect) ;;
+			*)
+				info "计时状态字段错误，拒绝覆盖: $target"
+				return 1
+				;;
+		esac
 
-    case "$last_reset" in
-        ''|*[!0-9]*) last_reset=0 ;;
-    esac
+		if [ "$last_action" = "$action" ]; then
+			return 0
+		fi
+	else
+		last_connect=0
+		total_used=0
+		last_reset=0
+		last_action=""
+	fi
 
-    if [ -z "$last_action" ]; then
-        last_action=$(get_log_action "$target")
-    fi
+	timestamp="$(date +%s)"
 
-    if [ "$last_action" = "$action" ] && [ -n "$db_entry" ]; then
-        timestamp=$(printf '%s\n' "$db_entry" | cut -d',' -f2)
-        event="$timestamp,$target,$action"
+	if [ "$action" = "disconnect" ] &&
+		[ "$last_action" = "connect" ]; then
+		session_duration=$((timestamp - last_connect))
+		[ "$session_duration" -ge 0 ] || session_duration=0
+		total_used=$((total_used + session_duration))
+	fi
 
-        if ! grep -Fqx "$event" "$CONNECTION_LOG" 2>/dev/null; then
-            echo "$event" >> "$CONNECTION_LOG" || {
-                info "连接事件日志写入失败，等待重试: $target ($action)"
-                return 1
-            }
-        fi
+	awk -F',' -v target="$target" '
+		$1 != target { print }
+	' "$DURATION_DB" > "$tmp_file" || {
+		rm -f "$tmp_file"
+		return 1
+	}
 
-        return 0
-    fi
+	printf '%s,%s,%s,%s,%s\n' \
+		"$target" "$timestamp" "$total_used" "$last_reset" "$action" \
+		>> "$tmp_file" || {
+		rm -f "$tmp_file"
+		return 1
+	}
 
-    timestamp=$(date +%s)
+	mv "$tmp_file" "$DURATION_DB" || {
+		rm -f "$tmp_file"
+		return 1
+	}
 
-    case "$action" in
-        connect)
-            ;;
-        disconnect)
-            if [ "$last_action" = "connect" ] && [ -n "$db_entry" ]; then
-                session_duration=$((timestamp - last_connect))
-                [ "$session_duration" -lt 0 ] && session_duration=0
-                new_total=$((total_used + session_duration))
-                total_used="$new_total"
-            fi
-            ;;
-    esac
+	event="$timestamp,$target,$action"
+	echo "$event" >> "$CONNECTION_LOG" || return 1
 
-    awk -F',' -v target="$target" \
-        '$1 != target { print }' "$DURATION_DB" > "$tmp_file" || {
-        rm -f "$tmp_file"
-        return 1
-    }
-
-    echo "$target,$timestamp,$total_used,$last_reset,$action" >> "$tmp_file" || {
-        rm -f "$tmp_file"
-        return 1
-    }
-
-    mv "$tmp_file" "$DURATION_DB" || {
-        rm -f "$tmp_file"
-        return 1
-    }
-
-    event="$timestamp,$target,$action"
-
-    if ! grep -Fqx "$event" "$CONNECTION_LOG" 2>/dev/null; then
-        echo "$event" >> "$CONNECTION_LOG" || {
-            info "连接事件日志写入失败，等待重试: $target ($action)"
-            return 1
-        }
-    fi
-
-    return 0
+	return 0
 }
 
 get_connection_time() {
-    local target="$1"
-    local current_time
-    local db_entry
-    local last_action
-    local last_connect
-    local total_used
+	local target="$1"
+	local entry
+	local last_connect
+	local total_used
+	local last_action
+	local current_time
+	local session_duration
 
-    current_time=$(date +%s)
+	entry="$(get_db_entry "$target")" || return 1
 
-    db_entry=$(awk -F',' -v target="$target" \
-        '$1 == target { entry=$0 } END { print entry }' \
-        "$DURATION_DB" 2>/dev/null)
+	[ -n "$entry" ] || {
+		echo 0
+		return 0
+	}
 
-    [ -z "$db_entry" ] && {
-        echo "0"
-        return 0
-    }
+	last_connect="$(printf '%s\n' "$entry" | cut -d',' -f2)"
+	total_used="$(printf '%s\n' "$entry" | cut -d',' -f3)"
+	last_action="$(printf '%s\n' "$entry" | cut -d',' -f5)"
 
-    last_connect=$(printf '%s\n' "$db_entry" | cut -d',' -f2)
-    total_used=$(printf '%s\n' "$db_entry" | cut -d',' -f3)
-    last_action=$(printf '%s\n' "$db_entry" | cut -d',' -f5)
+	case "$last_connect:$total_used" in
+		*[!0-9:]*|::*|*:)
+			info "计时数据异常，拒绝按零时长处理: $target"
+			return 1
+			;;
+	esac
 
-    case "$last_connect" in
-        ''|*[!0-9]*) last_connect=0 ;;
-    esac
+	current_time="$(date +%s)"
 
-    case "$total_used" in
-        ''|*[!0-9]*) total_used=0 ;;
-    esac
+	if [ "$last_action" = "connect" ]; then
+		session_duration=$((current_time - last_connect))
+		[ "$session_duration" -ge 0 ] || return 1
+		total_used=$((total_used + session_duration))
+	fi
 
-    [ -z "$last_action" ] && last_action=$(get_log_action "$target")
-
-    if [ "$last_action" = "connect" ]; then
-        local session_duration=$((current_time - last_connect))
-        [ "$session_duration" -lt 0 ] && session_duration=0
-        total_used=$((total_used + session_duration))
-    fi
-
-    echo "$total_used"
+	echo "$total_used"
 }
 
 should_reset_duration() {
-    local target="$1"
-    local reset_cycle="$2"
-    local last_reset
-    local last_date
-    local current_date
+	local target="$1"
+	local reset_cycle="$2"
+	local last_reset
+	local last_date
+	local current_date
 
-    case "$reset_cycle" in
-        daily|weekly|monthly)
-            ;;
-        *)
-            return 1
-            ;;
-    esac
+	case "$reset_cycle" in
+		daily|weekly|monthly) ;;
+		never) return 1 ;;
+		*) return 1 ;;
+	esac
 
-    last_reset=$(awk -F',' -v target="$target" \
-        '$1 == target { value=$4 } END { print value }' \
-        "$DURATION_DB" 2>/dev/null)
+	last_reset="$(awk -F',' -v target="$target" \
+		'$1 == target { value=$4 } END { print value }' \
+		"$DURATION_DB" 2>/dev/null)"
 
-    case "$last_reset" in
-        ''|*[!0-9]*)
-            return 0
-            ;;
-    esac
+	if [ -z "$last_reset" ]; then
+		return 0
+	fi
 
-    case "$reset_cycle" in
-        daily)
-            last_date=$(date -d "@$last_reset" +%Y%m%d 2>/dev/null) || return 1
-            current_date=$(date +%Y%m%d)
-            [ "$last_date" != "$current_date" ]
-            ;;
-        weekly)
-            last_date=$(date -d "@$last_reset" +%Y%W 2>/dev/null) || return 1
-            current_date=$(date +%Y%W)
-            [ "$last_date" != "$current_date" ]
-            ;;
-        monthly)
-            last_date=$(date -d "@$last_reset" +%Y%m 2>/dev/null) || return 1
-            current_date=$(date +%Y%m)
-            [ "$last_date" != "$current_date" ]
-            ;;
-    esac
+	case "$last_reset" in
+		*[!0-9]*)
+			info "重置时间记录异常: $target"
+			return 2
+			;;
+	esac
+
+	case "$reset_cycle" in
+		daily)
+			last_date="$(date -d "@$last_reset" +%Y%m%d 2>/dev/null)" || return 2
+			current_date="$(date +%Y%m%d)"
+			;;
+		weekly)
+			last_date="$(date -d "@$last_reset" +%Y%W 2>/dev/null)" || return 2
+			current_date="$(date +%Y%W)"
+			;;
+		monthly)
+			last_date="$(date -d "@$last_reset" +%Y%m 2>/dev/null)" || return 2
+			current_date="$(date +%Y%m)"
+			;;
+	esac
+
+	[ "$last_date" != "$current_date" ]
 }
 
 reset_duration_counter() {
-    local target="$1"
-    local reset_cycle="$2"
-    local current_time
-    local last_action
-    local tmp_file="$DURATION_DB.tmp"
+	local target="$1"
+	local now
+	local entry
+	local last_action
+	local tmp_file="${DURATION_DB}.tmp"
 
-    current_time=$(date +%s)
+	now="$(date +%s)"
+	entry="$(get_db_entry "$target")" || return 1
 
-    last_action=$(get_db_action "$target")
+	last_action="disconnect"
 
-    if [ -z "$last_action" ]; then
-        last_action=$(get_log_action "$target")
-    fi
+	if [ -n "$entry" ]; then
+		last_action="$(printf '%s\n' "$entry" | cut -d',' -f5)"
 
-    case "$last_action" in
-        connect|disconnect) ;;
-        *) last_action="" ;;
-    esac
+		# 先结算仍在允许状态的活动会话，避免重置时丢失时间。
+		if [ "$last_action" = "connect" ]; then
+			record_connection_time "$target" disconnect || return 1
+		fi
+	fi
 
-    awk -F',' -v target="$target" \
-        '$1 != target { print }' "$DURATION_DB" > "$tmp_file" || {
-        rm -f "$tmp_file"
-        return 1
-    }
+	awk -F',' -v target="$target" \
+		'$1 != target { print }' "$DURATION_DB" > "$tmp_file" || {
+		rm -f "$tmp_file"
+		return 1
+	}
 
-    echo "$target,$current_time,0,$current_time,$last_action" >> "$tmp_file" || {
-        rm -f "$tmp_file"
-        return 1
-    }
+	printf '%s,%s,0,%s,disconnect\n' "$target" "$now" "$now" \
+		>> "$tmp_file" || {
+		rm -f "$tmp_file"
+		return 1
+	}
 
-    mv "$tmp_file" "$DURATION_DB" || {
-        rm -f "$tmp_file"
-        return 1
-    }
+	mv "$tmp_file" "$DURATION_DB" || {
+		rm -f "$tmp_file"
+		return 1
+	}
 
-    info "重置时长: $target (周期: $reset_cycle)"
-    return 0
+	info "已重置允许上网时长: $target"
+	return 0
 }
 
-check_device_control() {
-    local id="$1"
-    local target
-    local time_mode
-    local weekdays
-    local start_time
-    local end_time
-    local effective_weekday
+# 检查某条规则是否提供允许条件。
+# 返回 0 表示该规则允许，返回 1 表示该规则不允许。
+check_one_rule() {
+	local id="$1"
+	local target="$2"
+	local mode
+	local weekdays
+	local start_time
+	local end_time
+	local effective_weekday
+	local duration
+	local used_seconds
+	local used_minutes
+	local use_duration
 
-    target=$(config_t_get device mac "$id")
-    time_mode=$(config_t_get device time_mode "$id" "period")
-    weekdays=$(config_t_get device week "$id" "0")
+	mode="$(config_t_get device time_mode "$id" period)"
+	weekdays="$(config_t_get device week "$id" 0)"
 
-    case "$time_mode" in
-        period|combined)
-            start_time=$(config_t_get device timestart "$id" "00:00")
-            end_time=$(config_t_get device timeend "$id" "00:00")
-            effective_weekday=$(get_effective_weekday "$start_time" "$end_time")
-            ;;
-        *)
-            effective_weekday=$(date +%u)
-            ;;
-    esac
+	case "$mode" in
+		period|combined)
+			start_time="$(config_t_get device timestart "$id" 00:00)"
+			end_time="$(config_t_get device timeend "$id" 00:00)"
+			effective_weekday="$(get_effective_weekday "$start_time" "$end_time")"
+			;;
+		*)
+			effective_weekday="$(date +%u)"
+			;;
+	esac
 
-    is_weekday_in_range "$weekdays" "$effective_weekday" || {
-        dbg "星期不允许: $target"
-        return 1
-    }
+	is_weekday_in_range "$weekdays" "$effective_weekday" || return 1
 
-    case "$time_mode" in
-        period)
-            is_time_in_range "$start_time" "$end_time" || {
-                dbg "时间段外: $target ($start_time-$end_time)"
-                return 1
-            }
+	case "$mode" in
+		period)
+			is_time_in_range "$start_time" "$end_time"
+			return $?
+			;;
 
-            return 0
-            ;;
+		duration)
+			duration="$(config_t_get device duration "$id" 60)"
+			;;
 
-        duration)
-            local duration
-            local reset_cycle
-            local used_seconds
-            local used_minutes
+		combined)
+			is_time_in_range "$start_time" "$end_time" || return 1
 
-            duration=$(config_t_get device duration "$id" "60")
-            reset_cycle=$(config_t_get device reset_cycle "$id" "daily")
+			use_duration="$(config_t_get device use_duration "$id" 0)"
+			[ "$use_duration" = "1" ] || return 0
 
-            if should_reset_duration "$target" "$reset_cycle"; then
-                reset_duration_counter "$target" "$reset_cycle" || return 1
-            fi
+			duration="$(config_t_get device duration "$id" 60)"
+			;;
 
-            used_seconds=$(get_connection_time "$target")
-            used_minutes=$((used_seconds / 60))
+		*)
+			return 1
+			;;
+	esac
 
-            [ "$used_minutes" -lt "$duration" ]
-            return $?
-            ;;
+	case "$duration" in
+		''|*[!0-9]*)
+			info "规则 $id 的允许时长配置无效"
+			return 1
+			;;
+	esac
 
-        combined)
-            local use_duration
+	used_seconds="$(get_connection_time "$target")" || return 1
+	used_minutes=$((used_seconds / 60))
 
-            is_time_in_range "$start_time" "$end_time" || {
-                dbg "时间段外: $target ($start_time-$end_time)"
-                return 1
-            }
-
-            use_duration=$(config_t_get device use_duration "$id" "0")
-
-            if [ "$use_duration" = "1" ]; then
-                local duration
-                local reset_cycle
-                local used_seconds
-                local used_minutes
-
-                duration=$(config_t_get device duration "$id" "60")
-                reset_cycle=$(config_t_get device reset_cycle "$id" "daily")
-
-                if should_reset_duration "$target" "$reset_cycle"; then
-                    reset_duration_counter "$target" "$reset_cycle" || return 1
-                fi
-
-                used_seconds=$(get_connection_time "$target")
-                used_minutes=$((used_seconds / 60))
-
-                [ "$used_minutes" -lt "$duration" ] || {
-                    dbg "时间段内但已超时: $target"
-                    return 1
-                }
-            fi
-
-            return 0
-            ;;
-
-        *)
-            start_time=$(config_t_get device timestart "$id" "00:00")
-            end_time=$(config_t_get device timeend "$id" "00:00")
-            is_time_in_range "$start_time" "$end_time"
-            return $?
-            ;;
-    esac
+	[ "$used_minutes" -lt "$duration" ]
 }
 
-update_device_status() {
-    local id="$1"
-    local should_allow="$2"
-    local target
-    local comment
-    local current_blocked=0
+# 对同一目标检查所有时长规则的配置是否一致。
+# 多条时长规则共用同一份累计时间。
+check_duration_policy() {
+	local target="$1"
+	local ids="$2"
+	local id
+	local mode
+	local use_duration
+	local duration
+	local reset_cycle
+	local first_duration=""
+	local first_cycle=""
+	local has_policy=0
+	local conflict=0
+	local reset_result
 
-    target=$(config_t_get device mac "$id")
-    comment=$(config_t_get device comment "$id" "设备$id")
+	for id in $ids; do
+		[ "$(normalize_target "$(config_t_get device mac "$id")")" = "$target" ] || continue
 
-    if [ -f "$IDLIST" ] && grep -Fq "!${id}!" "$IDLIST" 2>/dev/null; then
-        current_blocked=1
-    fi
+		mode="$(config_t_get device time_mode "$id" period)"
+		use_duration=0
 
-    dbg "设备状态: $target, 应该允许=$should_allow, 当前阻止=$current_blocked"
+		case "$mode" in
+			duration)
+				use_duration=1
+				;;
+			combined)
+				[ "$(config_t_get device use_duration "$id" 0)" = "1" ] &&
+					use_duration=1
+				;;
+		esac
 
-    if [ "$should_allow" -eq 0 ]; then
-        if [ "$current_blocked" -eq 1 ]; then
-            dbg "解除阻止: $target"
+		[ "$use_duration" = "1" ] || continue
 
-            if ! timecontrol del "$id"; then
-                info "解除阻止失败，防火墙规则未能删除: $comment ($target)"
-                return 1
-            fi
+		duration="$(config_t_get device duration "$id" 60)"
+		reset_cycle="$(config_t_get device reset_cycle "$id" daily)"
 
-            if ! remove_blocked_id "$id"; then
-                info "解除阻止后更新状态文件失败，将在下轮重试: $comment ($target)"
-                return 1
-            fi
+		case "$duration" in
+			''|*[!0-9]*)
+				info "目标 $target 的时长配置无效"
+				return 1
+				;;
+		esac
 
-            info "允许上网: $comment ($target)"
-        fi
+		case "$reset_cycle" in
+			daily|weekly|monthly|never) ;;
+			*)
+				info "目标 $target 的重置周期无效"
+				return 1
+				;;
+		esac
 
-        record_connection_time "$target" "connect" || {
-            info "记录允许状态失败: $comment ($target)"
-            return 1
-        }
-    else
-        if [ "$current_blocked" -eq 0 ]; then
-            dbg "添加阻止: $target"
+		if [ "$has_policy" -eq 0 ]; then
+			first_duration="$duration"
+			first_cycle="$reset_cycle"
+			has_policy=1
+		elif [ "$duration" != "$first_duration" ] ||
+			[ "$reset_cycle" != "$first_cycle" ]; then
+			conflict=1
+		fi
+	done
 
-            if ! timecontrol add "$id"; then
-                info "阻止设备失败，防火墙规则添加未成功: $comment ($target)"
-                return 1
-            fi
+	[ "$has_policy" -eq 1 ] || return 0
 
-            if ! add_blocked_id "$id"; then
-                info "防火墙已阻止设备，但状态文件写入失败，将在下轮重试: $comment ($target)"
-                return 1
-            fi
+	if [ "$conflict" -eq 1 ]; then
+		info "同一目标存在互相冲突的时长规则，时长规则按禁止处理: $target"
+		return 1
+	fi
 
-            info "阻止上网: $comment ($target)"
-        fi
+	if [ "$first_cycle" != "never" ]; then
+		should_reset_duration "$target" "$first_cycle"
+		reset_result=$?
 
-        record_connection_time "$target" "disconnect" || {
-            info "记录禁止状态失败，将在下轮重试: $comment ($target)"
-            return 1
-        }
-    fi
+		case "$reset_result" in
+			0)
+				reset_duration_counter "$target" "$first_cycle" || return 1
+				;;
+			1)
+				;;
+			*)
+				info "无法安全判断时长重置周期，目标暂时禁止: $target"
+				return 1
+				;;
+		esac
+	fi
 
-    return 0
+	return 0
+}
+
+# 同一目标多条规则采用 OR 合并：
+# 任意一条规则允许，就允许该目标上网。
+check_target_control() {
+	local target="$1"
+	local ids="$2"
+	local id
+	local policy_ok=0
+
+	check_duration_policy "$target" "$ids"
+	policy_ok=$?
+
+	for id in $ids; do
+		[ "$(normalize_target "$(config_t_get device mac "$id")")" = "$target" ] || continue
+
+		mode="$(config_t_get device time_mode "$id" period)"
+
+		case "$mode" in
+			duration)
+				[ "$policy_ok" -eq 0 ] || continue
+				;;
+			combined)
+				if [ "$(config_t_get device use_duration "$id" 0)" = "1" ]; then
+					[ "$policy_ok" -eq 0 ] || continue
+				fi
+				;;
+		esac
+
+		if check_one_rule "$id" "$target"; then
+			return 0
+		fi
+	done
+
+	return 1
+}
+
+target_is_blocked() {
+	local target="$1"
+
+	grep -Fqx "$target" "$TARGETS_FILE" 2>/dev/null
+}
+
+add_blocked_target() {
+	local target="$1"
+	local tmp_file="${TARGETS_FILE}.tmp"
+
+	target_is_blocked "$target" && return 0
+
+	grep -Fvx "$target" "$TARGETS_FILE" > "$tmp_file" 2>/dev/null || {
+		[ -f "$TARGETS_FILE" ] || : > "$tmp_file"
+	}
+
+	echo "$target" >> "$tmp_file" || {
+		rm -f "$tmp_file"
+		return 1
+	}
+
+	mv "$tmp_file" "$TARGETS_FILE"
+}
+
+remove_blocked_target() {
+	local target="$1"
+	local tmp_file="${TARGETS_FILE}.tmp"
+
+	[ -f "$TARGETS_FILE" ] || return 0
+
+	grep -Fvx "$target" "$TARGETS_FILE" > "$tmp_file" || {
+		[ "$?" -eq 1 ] || {
+			rm -f "$tmp_file"
+			return 1
+		}
+	}
+
+	mv "$tmp_file" "$TARGETS_FILE"
+}
+
+update_target_status() {
+	local target="$1"
+	local should_allow="$2"
+
+	if [ "$should_allow" -eq 1 ]; then
+		if target_is_blocked "$target"; then
+			if ! timecontrol del-target "$target"; then
+				info "解除阻止失败: $target"
+				return 1
+			fi
+
+			remove_blocked_target "$target" || return 1
+			info "允许上网: $target"
+		fi
+
+		record_connection_time "$target" connect || return 1
+	else
+		if ! target_is_blocked "$target"; then
+			if ! timecontrol add-target "$target"; then
+				info "阻止目标失败: $target"
+				return 1
+			fi
+
+			add_blocked_target "$target" || return 1
+			info "阻止上网: $target"
+		fi
+
+		record_connection_time "$target" disconnect || return 1
+	fi
+
+	return 0
 }
 
 finalize_active_sessions() {
-    local target
-    local action
-    local failed=0
+	local target
+	local last_connect
+	local total_used
+	local last_reset
+	local action
+	local failed=0
 
-    [ -f "$DURATION_DB" ] || return 0
+	[ -f "$DURATION_DB" ] || return 0
 
-    while IFS=',' read -r target last_connect total_used last_reset action; do
-        [ -n "$target" ] || continue
+	while IFS=',' read -r target last_connect total_used last_reset action; do
+		[ -n "$target" ] || continue
 
-        action=$(get_db_action "$target")
+		if [ "$action" = "connect" ]; then
+			record_connection_time "$target" disconnect || failed=1
+		fi
+	done < "$DURATION_DB"
 
-        if [ -z "$action" ]; then
-            action=$(get_log_action "$target")
-        fi
-
-        if [ "$action" = "connect" ]; then
-            info "服务退出，结算允许时长: $target"
-
-            if ! record_connection_time "$target" "disconnect"; then
-                info "服务退出时结算失败: $target"
-                failed=1
-            fi
-        fi
-    done < "$DURATION_DB"
-
-    return "$failed"
+	return "$failed"
 }
 
 sleep_with_stop_check() {
-    local remaining="${1:-60}"
+	local remaining="${1:-60}"
 
-    while [ "$remaining" -gt 0 ] && [ "$STOP_REQUESTED" -eq 0 ]; do
-        sleep 1
-        remaining=$((remaining - 1))
-    done
+	while [ "$remaining" -gt 0 ] && [ "$STOP_REQUESTED" -eq 0 ]; do
+		sleep 1
+		remaining=$((remaining - 1))
+	done
 }
 
 main_loop() {
-    info "时间控制守护进程启动"
+	local enabled_devices
+	local targets_file="/var/run/timecontrol.enabled-targets"
+	local target
+	local normalized
+	local id
+	local allowed
+	local firewall_active=1
 
-    init_dirs || {
-        info "初始化数据目录失败"
-        exit 1
-    }
+	info "TimeControl控制器启动"
 
-    local firewall_active=1
+	init_dirs || {
+		info "数据目录初始化失败"
+		return 1
+	}
 
-    while [ "$STOP_REQUESTED" -eq 0 ]; do
-        dbg "开始检查设备"
+	while [ "$STOP_REQUESTED" -eq 0 ]; do
+		enabled_devices="$(get_enabled_devices)"
 
-        local enabled_devices
-        enabled_devices=$(get_enabled_devices)
+		if [ "$STOP_REQUESTED" -ne 0 ]; then
+			break
+		fi
 
-        if [ "$STOP_REQUESTED" -ne 0 ]; then
-            break
-        fi
+		: > "$targets_file" || return 1
 
-        if [ -z "$enabled_devices" ]; then
-            if [ "$firewall_active" -eq 1 ]; then
-                info "没有启用的设备，停止时间控制防火墙"
+		for id in $enabled_devices; do
+			target="$(config_t_get device mac "$id")"
+			[ -n "$target" ] || continue
 
-                if timecontrol stop; then
-                    firewall_active=0
-                else
-                    info "停止防火墙失败，稍后重试"
-                fi
-            fi
+			normalized="$(normalize_target "$target")"
+			[ -n "$normalized" ] || continue
 
-            sleep_with_stop_check 60
-            continue
-        fi
+			printf '%s\n' "$normalized" >> "$targets_file"
+		done
 
-        if [ "$firewall_active" -eq 0 ]; then
-            info "检测到启用设备，重新初始化防火墙"
+		sort -u "$targets_file" -o "$targets_file"
 
-            timecontrol start || {
-                info "防火墙初始化失败，稍后重试"
-                sleep_with_stop_check 60
-                continue
-            }
+		if [ ! -s "$targets_file" ]; then
+			if [ "$firewall_active" -eq 1 ]; then
+				finalize_active_sessions || {
+					info "没有启用设备，但活动计时结算失败"
+					sleep_with_stop_check 60
+					continue
+				}
 
-            firewall_active=1
-        fi
+				if timecontrol stop; then
+					firewall_active=0
+					: > "$TARGETS_FILE"
+					info "没有启用设备，已停止防火墙控制"
+				else
+					info "停止防火墙失败"
+				fi
+			fi
 
-        for id in $enabled_devices; do
-            [ "$STOP_REQUESTED" -ne 0 ] && break
+			sleep_with_stop_check 60
+			continue
+		fi
 
-            if check_device_control "$id"; then
-                update_device_status "$id" 0
-            else
-                update_device_status "$id" 1
-            fi
-        done
+		if [ "$firewall_active" -eq 0 ]; then
+			timecontrol start || {
+				info "防火墙启动失败"
+				sleep_with_stop_check 60
+				continue
+			}
+			firewall_active=1
+		fi
 
-        sleep_with_stop_check 60
-    done
+		while IFS= read -r target; do
+			[ "$STOP_REQUESTED" -ne 0 ] && break
+			[ -n "$target" ] || continue
 
-    info "收到停止请求，开始结算活动计时"
+			allowed=0
 
-    finalize_active_sessions || {
-        info "部分设备计时结算失败"
-        return 1
-    }
+			if check_target_control "$target" "$enabled_devices"; then
+				allowed=1
+			fi
 
-    info "时间控制守护进程已完成结算并退出"
-    return 0
+			update_target_status "$target" "$allowed" || {
+				info "更新目标状态失败，将在下一轮重试: $target"
+			}
+		done < "$targets_file"
+
+		sleep_with_stop_check 60
+	done
+
+	info "收到停止信号，结算活动计时"
+
+	finalize_active_sessions || {
+		info "活动计时结算失败"
+		return 1
+	}
+
+	info "TimeControl控制器退出"
+	return 0
 }
 
 main_loop
