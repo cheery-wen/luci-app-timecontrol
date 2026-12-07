@@ -50,8 +50,34 @@ service_triggers() {
 }
 
 stop_service() {
-    kill -9 $(busybox ps -w | grep 'timecontrolctrl' | grep -v 'grep' | awk '{print $1}') >/dev/null 2>&1
-    killall timecontrolctrl 2>/dev/null
+    local pids
+    local wait_count=0
+
+    pids="$(pidof timecontrolctrl 2>/dev/null)"
+
+    if [ -n "$pids" ]; then
+        logger -t timecontrol "正在通知时间控制守护进程结算计时"
+
+        kill -TERM $pids 2>/dev/null
+
+        while pidof timecontrolctrl >/dev/null 2>&1; do
+            sleep 1
+            wait_count=$((wait_count + 1))
+
+            if [ "$wait_count" -ge 30 ]; then
+                logger -t timecontrol "等待守护进程结算超时，交由 procd 完成进程清理"
+                break
+            fi
+        done
+    fi
+
     rm -f "$LOCK" 2>/dev/null
-    timecontrol stop
+
+    if ! timecontrol stop; then
+        logger -t timecontrol "时间控制防火墙清理失败"
+        return 1
+    fi
+
+    logger -t timecontrol "时间控制服务已停止"
+    return 0
 }
