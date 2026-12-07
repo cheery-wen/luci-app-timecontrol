@@ -1,4 +1,3 @@
-
 #!/bin/bash
 
 # Copyright (C) 2006 OpenWrt.org
@@ -333,54 +332,83 @@ stop_firewall() {
 # 添加设备到防火墙
 add_device() {
     local id="$1"
-    local target=$(config_t_get device mac "$id")
-    [ -z "$target" ] && {
-        dbg "添加设备失败: ID $id 的目标地址为空"
-        return
-    }
+    local target
+    local comment
+    local parsed_result
+    local type
+    local subtype
+    local value
+    local output
+    local ret
 
-    local comment=$(config_t_get device comment "$id" "设备$id")
-    info "添加设备到防火墙: $comment ($target)"
+    target=$(config_t_get device mac "$id")
 
-    local parsed_result=$(parse_target "$target")
-    if [ $? -ne 0 ]; then
-        info "添加失败: 无法解析地址 $target"
-        return
+    if [ -z "$target" ]; then
+        info "添加设备失败: ID $id 的目标地址为空"
+        return 1
     fi
 
+    comment=$(config_t_get device comment "$id" "设备$id")
+    info "添加设备到防火墙: $comment ($target)"
+
+    parsed_result=$(parse_target "$target") || {
+        info "添加失败: 无法解析地址 $target"
+        return 1
+    }
+
     IFS=':' read -r type subtype value <<< "$parsed_result"
-    dbg "解析结果: type=$type, subtype=$subtype, value=$value"
 
     if [ "$nftables_ver" -eq 1 ]; then
         case "$type" in
-            "ipv4")
-                nft add element inet timecontrol blacklist "{ $value }" 2>&1 | while read line; do dbg "nft: $line"; done
-                dbg "已添加到nftables黑名单(IPv4): $value"
+            ipv4)
+                output=$(nft add element inet timecontrol blacklist "{ $value }" 2>&1)
+                ret=$?
                 ;;
-            "ipv6")
-                nft add element inet timecontrol blacklist6 "{ $value }" 2>&1 | while read line; do dbg "nft: $line"; done
-                dbg "已添加到nftables黑名单(IPv6): $value"
+            ipv6)
+                output=$(nft add element inet timecontrol blacklist6 "{ $value }" 2>&1)
+                ret=$?
                 ;;
-            "mac")
-                nft add element inet timecontrol blacklist_mac "{ $value }" 2>&1 | while read line; do dbg "nft: $line"; done
-                dbg "已添加到nftables黑名单(MAC): $value"
+            mac)
+                output=$(nft add element inet timecontrol blacklist_mac "{ $value }" 2>&1)
+                ret=$?
+                ;;
+            *)
+                info "添加失败: 不支持的地址类型 $type"
+                return 1
                 ;;
         esac
 
     elif [ "$iptables_ver" -eq 1 ]; then
         case "$type" in
-            "ipv4")
-                ipset add timecontrol_blacklist "$value" 2>&1 | while read line; do dbg "ipset: $line"; done
-                dbg "已添加到ipset黑名单(IPv4): $value"
+            ipv4)
+                output=$(ipset add timecontrol_blacklist "$value" 2>&1)
+                ret=$?
                 ;;
-            "ipv6")
-                ipset add timecontrol_blacklist6 "$value" 2>&1 | while read line; do dbg "ipset: $line"; done
-                dbg "已添加到ipset黑名单(IPv6): $value"
+            ipv6)
+                output=$(ipset add timecontrol_blacklist6 "$value" 2>&1)
+                ret=$?
                 ;;
-            "mac")
-                info "警告: iptables不支持MAC地址过滤，设备 $target 可能无法被阻止"
+            mac)
+                info "添加失败: iptables 不支持 MAC 地址过滤"
+                return 1
+                ;;
+            *)
+                info "添加失败: 不支持的地址类型 $type"
+                return 1
                 ;;
         esac
+    else
+        info "添加失败: 防火墙尚未初始化"
+        return 1
+    fi
+
+    if [ -n "$output" ]; then
+        dbg "防火墙返回: $output"
+    fi
+
+    if [ "$ret" -ne 0 ]; then
+        info "添加设备规则失败: $comment ($target)"
+        return 1
     fi
 
     if [ "$StrongCHAIN" -eq 1 ]; then
@@ -388,7 +416,8 @@ add_device() {
         flush_connections "$target"
     fi
 
-    verify_firewall_rule "$target"
+    info "设备规则添加成功: $comment ($target)"
+    return 0
 }
 
 # 验证防火墙规则
@@ -581,8 +610,11 @@ case "$crrun" in
             exit 1
         }
         info "添加设备控制: ID=$crid"
-        add_device "$crid"
+
+        add_device "$crid" || exit 1
+
         show_firewall_status
+        exit 0
         ;;
 
     "del")
