@@ -1,3 +1,4 @@
+
 #!/bin/bash
 
 # Copyright (C) 2006 OpenWrt.org
@@ -49,16 +50,11 @@ info() {
     echo "FW-INFO: $@"
 }
 
-# 地址解析函数 - 修复格式问题
+# 地址解析函数
 parse_target() {
     local target="$1"
-    
-    # 去除空格
     target=$(echo "${target}" | xargs)
-    
-    # dbg "解析目标地址: $target"
-    
-    # IPv4单个地址
+
     if echo "$target" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
         local octets=(${target//./ })
         local valid=1
@@ -72,15 +68,13 @@ parse_target() {
             echo "ipv4:single:$target"
             return 0
         }
-    
-    # IPv4范围
+
     elif echo "$target" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}-([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
         local start_ip=${target%-*}
         local end_ip=${target#*-}
         echo "ipv4:range:$start_ip-$end_ip"
         return 0
-    
-    # CIDR
+
     elif echo "$target" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$'; then
         local ip=${target%/*}
         local mask=${target#*/}
@@ -88,18 +82,15 @@ parse_target() {
             echo "ipv4:cidr:$target"
             return 0
         }
-    
-    # MAC地址
+
     elif echo "$target" | grep -qE '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$'; then
         echo "mac:single:$(echo "$target" | tr '[:upper:]' '[:lower:]')"
         return 0
-    
-    # IPv6地址
+
     elif echo "$target" | grep -qE '^([0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}$'; then
         echo "ipv6:single:$target"
         return 0
-    
-    # IPv6 CIDR
+
     elif echo "$target" | grep -qE '^([0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}/[0-9]{1,3}$'; then
         local ipv6=${target%/*}
         local mask=${target#*/}
@@ -108,7 +99,7 @@ parse_target() {
             return 0
         }
     fi
-    
+
     dbg "无法解析地址: $target"
     return 1
 }
@@ -116,29 +107,28 @@ parse_target() {
 # 清理现有连接
 flush_connections() {
     local target="$1"
-    
+
     [ -x "$bin_conntrack" ] || {
         dbg "conntrack不可用"
         return
     }
-    
+
     local parsed_result=$(parse_target "$target")
     [ $? -eq 0 ] || {
         dbg "无法解析地址用于清理连接: $target"
         return
     }
-    
+
     IFS=':' read -r type subtype value <<< "$parsed_result"
-    
+
     dbg "清理连接: type=$type, value=$value"
-    
+
     case "$type" in
         "ipv4")
             $bin_conntrack -D -s "$value" 2>/dev/null && dbg "清理源连接: $value"
             $bin_conntrack -D -d "$value" 2>/dev/null && dbg "清理目标连接: $value"
             ;;
         "mac")
-            # MAC地址需要先转换为IP
             if [ -f "/proc/net/arp" ]; then
                 local ip_addr=$(grep -i "$value" /proc/net/arp 2>/dev/null | awk '{print $1}' | head -1)
                 if [ -n "$ip_addr" ]; then
@@ -167,33 +157,25 @@ check_firewall_tool() {
 
 # 初始化防火墙
 init_firewall() {
-    check_firewall_tool || return 1
-    
     info "初始化防火墙规则 (模式: $list_type, 强度: $chain)"
-    
-    if [ -n "$nftables_ver" ]; then
-        # 使用nftables
+
+    if [ "$nftables_ver" -eq 1 ]; then
         dbg "初始化nftables"
-        
-        # 删除可能存在的旧表
+
         nft delete table inet timecontrol 2>/dev/null
         sleep 1
-        
-        # 创建新表
+
         nft add table inet timecontrol
         nft add chain inet timecontrol forward "{ type filter hook forward priority -100; policy accept; }"
-        
-        # 创建黑名单集合
+
         nft add set inet timecontrol blacklist "{ type ipv4_addr; flags interval; }"
         nft add set inet timecontrol blacklist6 "{ type ipv6_addr; flags interval; }"
         nft add set inet timecontrol blacklist_mac "{ type ether_addr; }"
-        
-        # 添加规则（黑名单模式：匹配到就DROP）
+
         nft add rule inet timecontrol forward ip saddr @blacklist drop
         nft add rule inet timecontrol forward ip6 saddr @blacklist6 drop
         nft add rule inet timecontrol forward ether saddr @blacklist_mac drop
-        
-        # 强控制模式
+
         if [ "$StrongCHAIN" -eq 1 ]; then
             nft add chain inet timecontrol input "{ type filter hook input priority -100; policy accept; }"
             nft add rule inet timecontrol input ip saddr @blacklist drop
@@ -201,74 +183,66 @@ init_firewall() {
             nft add rule inet timecontrol input ether saddr @blacklist_mac drop
             dbg "已启用强控制模式 (INPUT链)"
         fi
-        
+
         info "nftables初始化完成"
-        
-    elif [ -n "$iptables_ver" ]; then
-        # 使用iptables
+
+    elif [ "$iptables_ver" -eq 1 ]; then
         dbg "初始化iptables"
-        
-        # 创建ipset（如果不存在）
+
         ipset create timecontrol_blacklist hash:net 2>/dev/null || {
             ipset flush timecontrol_blacklist
             dbg "已存在的ipset timecontrol_blacklist已清空"
         }
-        
+
         ipset create timecontrol_blacklist6 hash:net family inet6 2>/dev/null || {
             ipset flush timecontrol_blacklist6
             dbg "已存在的ipset timecontrol_blacklist6已清空"
         }
-        
-        # 删除可能存在的旧规则
+
         iptables -D FORWARD -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null
         ip6tables -D FORWARD -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null
-        
-        # 添加新规则（黑名单模式）
+
         iptables -I FORWARD -m set --match-set timecontrol_blacklist src -j DROP
         ip6tables -I FORWARD -m set --match-set timecontrol_blacklist6 src -j DROP
-        
+
         dbg "已添加FORWARD规则"
-        
-        # 强控制模式
+
         if [ "$StrongCHAIN" -eq 1 ]; then
             iptables -D INPUT -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null
             ip6tables -D INPUT -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null
-            
+
             iptables -I INPUT -m set --match-set timecontrol_blacklist src -j DROP
             ip6tables -I INPUT -m set --match-set timecontrol_blacklist6 src -j DROP
-            
+
             dbg "已启用强控制模式 (INPUT链)"
         fi
-        
+
         info "iptables初始化完成"
     fi
-    
+
     return 0
 }
 
 # 停止防火墙规则
 stop_firewall() {
     info "停止防火墙规则"
-    
-    if [ -n "$nftables_ver" ]; then
+
+    if [ "$nftables_ver" -eq 1 ]; then
         nft delete table inet timecontrol 2>/dev/null && info "nftables规则已删除"
     fi
-    
-    if [ -n "$iptables_ver" ]; then
-        # 删除iptables规则
+
+    if [ "$iptables_ver" -eq 1 ]; then
         iptables -D FORWARD -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null
         iptables -D INPUT -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null
         ip6tables -D FORWARD -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null
         ip6tables -D INPUT -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null
-        
-        # 删除ipset
+
         ipset destroy timecontrol_blacklist 2>/dev/null
         ipset destroy timecontrol_blacklist6 2>/dev/null
-        
+
         info "iptables规则已删除"
     fi
-    
-    # 清理ID列表
+
     rm -f "$IDLIST"
 }
 
@@ -280,21 +254,20 @@ add_device() {
         dbg "添加设备失败: ID $id 的目标地址为空"
         return
     }
-    
+
     local comment=$(config_t_get device comment "$id" "设备$id")
     info "添加设备到防火墙: $comment ($target)"
-    
+
     local parsed_result=$(parse_target "$target")
     if [ $? -ne 0 ]; then
         info "添加失败: 无法解析地址 $target"
         return
     fi
-    
+
     IFS=':' read -r type subtype value <<< "$parsed_result"
     dbg "解析结果: type=$type, subtype=$subtype, value=$value"
-    
-    if [ -n "$nftables_ver" ]; then
-        # nftables处理
+
+    if [ "$nftables_ver" -eq 1 ]; then
         case "$type" in
             "ipv4")
                 nft add element inet timecontrol blacklist "{ $value }" 2>&1 | while read line; do dbg "nft: $line"; done
@@ -309,9 +282,8 @@ add_device() {
                 dbg "已添加到nftables黑名单(MAC): $value"
                 ;;
         esac
-        
-    elif [ -n "$iptables_ver" ]; then
-        # iptables处理
+
+    elif [ "$iptables_ver" -eq 1 ]; then
         case "$type" in
             "ipv4")
                 ipset add timecontrol_blacklist "$value" 2>&1 | while read line; do dbg "ipset: $line"; done
@@ -322,40 +294,37 @@ add_device() {
                 dbg "已添加到ipset黑名单(IPv6): $value"
                 ;;
             "mac")
-                # iptables不支持MAC地址直接过滤，记录日志
                 info "警告: iptables不支持MAC地址过滤，设备 $target 可能无法被阻止"
                 ;;
         esac
     fi
-    
-    # 强控制模式清理连接
+
     if [ "$StrongCHAIN" -eq 1 ]; then
         dbg "强控制模式，清理现有连接"
         flush_connections "$target"
     fi
-    
-    # 验证规则
+
     verify_firewall_rule "$target"
 }
 
 # 验证防火墙规则
 verify_firewall_rule() {
     local target="$1"
-    
+
     dbg "验证防火墙规则: $target"
-    
-    if [ -n "$nftables_ver" ]; then
+
+    if [ "$nftables_ver" -eq 1 ]; then
         nft list table inet timecontrol 2>/dev/null | grep -q "$target" && {
             dbg "验证成功: $target 在nftables规则中"
             return 0
         }
-    elif [ -n "$iptables_ver" ]; then
+    elif [ "$iptables_ver" -eq 1 ]; then
         ipset test timecontrol_blacklist "$target" 2>/dev/null && {
             dbg "验证成功: $target 在ipset中"
             return 0
         }
     fi
-    
+
     dbg "验证失败: $target 不在防火墙规则中"
     return 1
 }
@@ -368,19 +337,19 @@ del_device() {
         dbg "移除设备失败: ID $id 的目标地址为空"
         return
     }
-    
+
     local comment=$(config_t_get device comment "$id" "设备$id")
     info "从防火墙移除设备: $comment ($target)"
-    
+
     local parsed_result=$(parse_target "$target")
     [ $? -eq 0 ] || {
         info "移除失败: 无法解析地址 $target"
         return
     }
-    
+
     IFS=':' read -r type subtype value <<< "$parsed_result"
-    
-    if [ -n "$nftables_ver" ]; then
+
+    if [ "$nftables_ver" -eq 1 ]; then
         case "$type" in
             "ipv4")
                 nft delete element inet timecontrol blacklist "{ $value }" 2>/dev/null
@@ -395,8 +364,8 @@ del_device() {
                 dbg "已从nftables移除(MAC): $value"
                 ;;
         esac
-        
-    elif [ -n "$iptables_ver" ]; then
+
+    elif [ "$iptables_ver" -eq 1 ]; then
         case "$type" in
             "ipv4")
                 ipset del timecontrol_blacklist "$value" 2>/dev/null
@@ -417,23 +386,23 @@ show_firewall_status() {
     echo "控制模式: $list_type"
     echo "控制强度: $chain $( [ "$StrongCHAIN" -eq 1 ] && echo "(强控制)" )"
     echo ""
-    
-    if [ -n "$nftables_ver" ]; then
+
+    if [ "$nftables_ver" -eq 1 ]; then
         echo "nftables规则:"
         nft list table inet timecontrol 2>/dev/null || echo "  未找到timecontrol表"
-    elif [ -n "$iptables_ver" ]; then
+    elif [ "$iptables_ver" -eq 1 ]; then
         echo "iptables规则:"
         echo "FORWARD链:"
         iptables -L FORWARD -n | grep -i timecontrol || echo "  未找到timecontrol规则"
         ip6tables -L FORWARD -n | grep -i timecontrol || echo "  未找到IPv6 timecontrol规则"
-        
+
         if [ "$StrongCHAIN" -eq 1 ]; then
             echo ""
             echo "INPUT链:"
             iptables -L INPUT -n | grep -i timecontrol || echo "  未找到timecontrol规则"
             ip6tables -L INPUT -n | grep -i timecontrol || echo "  未找到IPv6 timecontrol规则"
         fi
-        
+
         echo ""
         echo "ipset内容:"
         ipset list timecontrol_blacklist 2>/dev/null | head -20 || echo "  timecontrol_blacklist未找到"
@@ -447,16 +416,14 @@ diagnose() {
     echo ""
     echo "=== 时间控制系统诊断 ==="
     echo ""
-    
-    # 检查服务
+
     echo "1. 服务状态:"
     if ps | grep -q "timecontrolctrl"; then
         echo "   ✓ timecontrolctrl 正在运行"
     else
         echo "   ✗ timecontrolctrl 未运行"
     fi
-    
-    # 检查配置文件
+
     echo ""
     echo "2. 配置文件:"
     if [ -f "/etc/config/timecontrol" ]; then
@@ -467,8 +434,7 @@ diagnose() {
     else
         echo "   ✗ 配置文件不存在"
     fi
-    
-    # 检查防火墙工具
+
     echo ""
     echo "3. 防火墙工具:"
     if [ -x "$bin_nft" ]; then
@@ -480,11 +446,9 @@ diagnose() {
     else
         echo "   ✗ 未找到防火墙工具"
     fi
-    
-    # 显示当前规则
+
     show_firewall_status
-    
-    # 检查ID列表
+
     echo ""
     echo "4. 当前控制列表:"
     if [ -f "$IDLIST" ] && [ -s "$IDLIST" ]; then
@@ -497,7 +461,7 @@ diagnose() {
     else
         echo "   当前没有设备被禁止"
     fi
-    
+
     echo ""
     echo "=== 诊断完成 ==="
 }
@@ -505,6 +469,7 @@ diagnose() {
 # 主命令处理
 case "$crrun" in
     "start")
+        check_firewall_tool || exit 1
         info "启动时间控制"
         stop_firewall
         init_firewall
@@ -515,14 +480,16 @@ case "$crrun" in
             info "时间控制启动失败"
         fi
         ;;
-        
+
     "stop")
+        check_firewall_tool
         info "停止时间控制"
         stop_firewall
         info "时间控制已停止"
         ;;
-        
+
     "add")
+        check_firewall_tool || exit 1
         [ -z "$crid" ] && {
             echo "错误: 需要指定设备ID"
             exit 1
@@ -531,8 +498,9 @@ case "$crrun" in
         add_device "$crid"
         show_firewall_status
         ;;
-        
+
     "del")
+        check_firewall_tool || exit 1
         [ -z "$crid" ] && {
             echo "错误: 需要指定设备ID"
             exit 1
@@ -541,17 +509,18 @@ case "$crrun" in
         del_device "$crid"
         show_firewall_status
         ;;
-        
+
     "status")
+        check_firewall_tool
         show_firewall_status
         ;;
-        
+
     "diagnose")
+        check_firewall_tool
         diagnose
         ;;
-        
+
     "test")
-        # 测试地址解析
         echo "测试地址解析:"
         for test in "192.168.1.100" "192.168.1.0/24" "00:11:22:33:44:55" "invalid"; do
             echo -n "$test: "
@@ -563,9 +532,8 @@ case "$crrun" in
             fi
         done
         ;;
-        
+
     "flush")
-        # 清理所有连接
         info "清理所有连接"
         if [ -x "$bin_conntrack" ]; then
             $bin_conntrack -F
@@ -574,7 +542,7 @@ case "$crrun" in
             info "conntrack不可用"
         fi
         ;;
-        
+
     "help"|"")
         echo "时间控制系统命令工具"
         echo ""
@@ -591,7 +559,7 @@ case "$crrun" in
         echo "  flush           - 清理所有网络连接"
         echo "  help            - 显示此帮助信息"
         ;;
-        
+
     *)
         echo "错误: 未知命令 '$crrun'"
         echo "使用: $0 help 查看帮助"
