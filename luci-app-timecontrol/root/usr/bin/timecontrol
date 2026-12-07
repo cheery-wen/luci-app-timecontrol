@@ -206,6 +206,44 @@ get_set_name() {
 }
 
 check_firewall_tool() {
+	local backend=""
+
+	# 已有所有权记录时，固定使用记录中的后端，禁止中途切换。
+	if [ -e "$FW_STATE" ]; then
+		fw_valid || {
+			info "防火墙所有权记录无效或不属于当前启动周期，拒绝切换后端"
+			return 1
+		}
+
+		backend="$(sed -n 's/^backend=//p' "$FW_STATE" | head -n 1)"
+		case "$backend" in
+			nft)
+				if [ -n "$bin_nft" ] && [ -x "$bin_nft" ]; then
+					nftables_ver=1
+					iptables_ver=0
+					return 0
+				fi
+				;;
+			iptables)
+				if [ -n "$bin_iptables" ] && [ -x "$bin_iptables" ] &&
+					[ -n "$bin_ip6tables" ] && [ -x "$bin_ip6tables" ] &&
+					[ -n "$bin_ipset" ] && [ -x "$bin_ipset" ]; then
+					iptables_ver=1
+					nftables_ver=0
+					return 0
+				fi
+				;;
+			*)
+				info "防火墙所有权记录中的后端类型无效"
+				return 1
+				;;
+		esac
+
+		info "所有权记录指定的防火墙后端不可用: $backend"
+		return 1
+	fi
+
+	# 首次初始化时优先使用 nftables。
 	if [ -n "$bin_nft" ] && [ -x "$bin_nft" ]; then
 		nftables_ver=1
 		iptables_ver=0
@@ -345,30 +383,38 @@ stop_firewall() {
 				return 1
 			}
 
-			fw_has rule4_forward && remove_iptables_rule "$bin_iptables" FORWARD timecontrol_blacklist || {
-				fw_has rule4_forward && failed=1
-			}
+			if fw_has rule4_forward; then
+				if "$bin_iptables" -C FORWARD -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null; then
+					remove_iptables_rule "$bin_iptables" FORWARD timecontrol_blacklist || failed=1
+				fi
+			fi
 
-			fw_has rule6_forward && remove_iptables_rule "$bin_ip6tables" FORWARD timecontrol_blacklist6 || {
-				fw_has rule6_forward && failed=1
-			}
+			if fw_has rule6_forward; then
+				if "$bin_ip6tables" -C FORWARD -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null; then
+					remove_iptables_rule "$bin_ip6tables" FORWARD timecontrol_blacklist6 || failed=1
+				fi
+			fi
 
-			fw_has rule4_input && remove_iptables_rule "$bin_iptables" INPUT timecontrol_blacklist || {
-				fw_has rule4_input && failed=1
-			}
+			if fw_has rule4_input; then
+				if "$bin_iptables" -C INPUT -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null; then
+					remove_iptables_rule "$bin_iptables" INPUT timecontrol_blacklist || failed=1
+				fi
+			fi
 
-			fw_has rule6_input && remove_iptables_rule "$bin_ip6tables" INPUT timecontrol_blacklist6 || {
-				fw_has rule6_input && failed=1
-			}
+			if fw_has rule6_input; then
+				if "$bin_ip6tables" -C INPUT -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null; then
+					remove_iptables_rule "$bin_ip6tables" INPUT timecontrol_blacklist6 || failed=1
+				fi
+			fi
 
 			if [ "$failed" -eq 0 ]; then
-				fw_has ipset4 && ipset destroy timecontrol_blacklist || {
-					fw_has ipset4 && failed=1
-				}
+				if fw_has ipset4 && ipset list timecontrol_blacklist >/dev/null 2>&1; then
+					ipset destroy timecontrol_blacklist || failed=1
+				fi
 
-				fw_has ipset6 && ipset destroy timecontrol_blacklist6 || {
-					fw_has ipset6 && failed=1
-				}
+				if fw_has ipset6 && ipset list timecontrol_blacklist6 >/dev/null 2>&1; then
+					ipset destroy timecontrol_blacklist6 || failed=1
+				fi
 			fi
 			;;
 
@@ -820,12 +866,18 @@ case "$crrun" in
 		;;
 
 	stop)
-		check_firewall_tool || exit 1
+		if [ -e "$FW_STATE" ]; then
+			check_firewall_tool || exit 1
+		fi
 		stop_firewall
 		exit $?
 		;;
 
 	add)
+		[ -e "$FW_STATE" ] && fw_valid || {
+			info "防火墙尚未初始化或所有权记录无效，拒绝修改目标"
+			exit 1
+		}
 		check_firewall_tool || exit 1
 		[ -n "$crid" ] || {
 			echo "用法: timecontrol add ID"
@@ -836,6 +888,10 @@ case "$crrun" in
 		;;
 
 	del)
+		[ -e "$FW_STATE" ] && fw_valid || {
+			info "防火墙尚未初始化或所有权记录无效，拒绝修改目标"
+			exit 1
+		}
 		check_firewall_tool || exit 1
 		[ -n "$crid" ] || {
 			echo "用法: timecontrol del ID"
@@ -846,6 +902,10 @@ case "$crrun" in
 		;;
 
 	add-target)
+		[ -e "$FW_STATE" ] && fw_valid || {
+			info "防火墙尚未初始化或所有权记录无效，拒绝修改目标"
+			exit 1
+		}
 		check_firewall_tool || exit 1
 		[ -n "$crid" ] || {
 			echo "用法: timecontrol add-target ADDRESS"
@@ -856,6 +916,10 @@ case "$crrun" in
 		;;
 
 	del-target)
+		[ -e "$FW_STATE" ] && fw_valid || {
+			info "防火墙尚未初始化或所有权记录无效，拒绝修改目标"
+			exit 1
+		}
 		check_firewall_tool || exit 1
 		[ -n "$crid" ] || {
 			echo "用法: timecontrol del-target ADDRESS"
