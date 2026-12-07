@@ -332,18 +332,51 @@ should_reset_duration() {
     esac
 }
 
+# 重置连接时长，保留五字段数据库格式和当前连接状态
 reset_duration_counter() {
     local target="$1"
     local reset_cycle="$2"
     local current_time
+    local last_action
+    local tmp_file="$DURATION_DB.tmp"
+    local last_reset_file="$DURATION_DIR/last_reset_$target"
+
     current_time=$(date +%s)
 
-    if grep -q "^$target," "$DURATION_DB" 2>/dev/null; then
-        sed -i "/^$target,/d" "$DURATION_DB" || return 1
+    # 优先从数据库读取状态；旧版四字段记录则从连接日志兼容恢复
+    last_action=$(get_db_action "$target")
+
+    if [ -z "$last_action" ]; then
+        last_action=$(get_log_action "$target")
     fi
 
-    echo "$target,$current_time,0,$current_time" >> "$DURATION_DB" || return 1
-    echo "$current_time" > "$DURATION_DIR/last_reset_$target" || return 1
+    case "$last_action" in
+        connect|disconnect) ;;
+        *) last_action="" ;;
+    esac
+
+    # 按第一字段精确匹配，避免 IP 地址中的点号被当成正则通配符
+    awk -F',' -v target="$target" \
+        '$1 != target { print }' "$DURATION_DB" > "$tmp_file" || {
+        rm -f "$tmp_file"
+        return 1
+    }
+
+    # 重置后从当前时刻开始新周期，保留原有连接状态
+    echo "$target,$current_time,0,$current_time,$last_action" >> "$tmp_file" || {
+        rm -f "$tmp_file"
+        return 1
+    }
+
+    mv "$tmp_file" "$DURATION_DB" || {
+        rm -f "$tmp_file"
+        return 1
+    }
+
+    echo "$current_time" > "$last_reset_file" || {
+        info "重置时间标记写入失败: $target"
+        return 1
+    }
 
     info "重置时长: $target (周期: $reset_cycle)"
     return 0
