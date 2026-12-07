@@ -1,3 +1,4 @@
+
 #!/bin/bash
 
 # Copyright (C) 2006 OpenWrt.org
@@ -352,25 +353,117 @@ init_firewall() {
     return 0
 }
 
+# 删除指定 iptables 链中的 TimeControl 规则
+remove_iptables_rule() {
+    local tool="$1"
+    local rule_chain="$2"
+    local set_name="$3"
+    local match
+    local rules
+
+    match="-m set --match-set $set_name src -j DROP"
+
+    rules=$("$tool" -S "$rule_chain" 2>/dev/null) || {
+        info "读取 iptables 链失败: $rule_chain"
+        return 1
+    }
+
+    while printf '%s\n' "$rules" | grep -Fq -- "$match"; do
+        if ! "$tool" -D "$rule_chain" -m set --match-set "$set_name" src -j DROP; then
+            info "删除 iptables 规则失败: $rule_chain ($set_name)"
+            return 1
+        fi
+
+        rules=$("$tool" -S "$rule_chain" 2>/dev/null) || {
+            info "重新检查 iptables 链失败: $rule_chain"
+            return 1
+        }
+    done
+
+    return 0
+}
+
+# 删除指定 ipset 集合
+remove_ipset() {
+    local set_name="$1"
+    local sets
+
+    sets=$(ipset list -name 2>/dev/null) || {
+        info "读取 ipset 集合列表失败"
+        return 1
+    }
+
+    if ! printf '%s\n' "$sets" | grep -Fxq "$set_name"; then
+        return 0
+    fi
+
+    if ! ipset destroy "$set_name"; then
+        info "删除 ipset 集合失败: $set_name"
+        return 1
+    fi
+
+    sets=$(ipset list -name 2>/dev/null) || {
+        info "删除后无法检查 ipset 集合"
+        return 1
+    }
+
+    if printf '%s\n' "$sets" | grep -Fxq "$set_name"; then
+        info "ipset 集合仍然存在: $set_name"
+        return 1
+    fi
+
+    return 0
+}
+
 # 停止防火墙规则
 stop_firewall() {
+    local tables
+
     info "停止防火墙规则"
 
     if [ "$nftables_ver" -eq 1 ]; then
-        nft delete table inet timecontrol 2>/dev/null
+        tables=$(nft list tables 2>/dev/null) || {
+            info "读取 nftables 表列表失败，保留设备状态文件"
+            return 1
+        }
+
+        if printf '%s\n' "$tables" | grep -Fxq "table inet timecontrol"; then
+            if ! nft delete table inet timecontrol; then
+                info "删除 nftables timecontrol 表失败"
+                return 1
+            fi
+
+            tables=$(nft list tables 2>/dev/null) || {
+                info "删除后无法检查 nftables 表状态"
+                return 1
+            }
+
+            if printf '%s\n' "$tables" | grep -Fxq "table inet timecontrol"; then
+                info "nftables timecontrol 表仍然存在"
+                return 1
+            fi
+        fi
+
+    elif [ "$iptables_ver" -eq 1 ]; then
+        remove_iptables_rule "$bin_iptables" FORWARD timecontrol_blacklist || return 1
+        remove_iptables_rule "$bin_iptables" INPUT timecontrol_blacklist || return 1
+        remove_iptables_rule "$bin_ip6tables" FORWARD timecontrol_blacklist6 || return 1
+        remove_iptables_rule "$bin_ip6tables" INPUT timecontrol_blacklist6 || return 1
+
+        remove_ipset timecontrol_blacklist || return 1
+        remove_ipset timecontrol_blacklist6 || return 1
+
+    else
+        info "没有可用的防火墙后端，无法确认清理状态"
+        return 1
     fi
 
-    if [ "$iptables_ver" -eq 1 ]; then
-        iptables -D FORWARD -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null
-        iptables -D INPUT -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null
-        ip6tables -D FORWARD -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null
-        ip6tables -D INPUT -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null
-
-        ipset destroy timecontrol_blacklist 2>/dev/null
-        ipset destroy timecontrol_blacklist6 2>/dev/null
+    if ! rm -f "$IDLIST"; then
+        info "删除设备状态文件失败"
+        return 1
     fi
 
-    rm -f "$IDLIST"
+    info "防火墙规则清理完成"
     return 0
 }
 
@@ -654,7 +747,11 @@ case "$crrun" in
     start)
         check_firewall_tool || exit 1
         info "启动时间控制"
-        stop_firewall
+
+        stop_firewall || {
+            info "旧防火墙规则清理失败，取消本次启动"
+            exit 1
+        }
 
         if init_firewall; then
             info "时间控制启动成功"
@@ -669,7 +766,12 @@ case "$crrun" in
     stop)
         check_firewall_tool || exit 1
         info "停止时间控制"
-        stop_firewall
+
+        stop_firewall || {
+            info "时间控制停止失败"
+            exit 1
+        }
+
         info "时间控制已停止"
         exit 0
         ;;
