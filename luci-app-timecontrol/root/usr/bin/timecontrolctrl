@@ -190,7 +190,7 @@ normalize_target() {
 	target="$(printf '%s' "$target" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
 
 	case "$target" in
-		*:*:*:*:*:*)
+		*:*)
 			printf '%s\n' "$target" | tr 'A-F' 'a-f'
 			;;
 		*)
