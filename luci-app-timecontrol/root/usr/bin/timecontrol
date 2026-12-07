@@ -89,7 +89,6 @@ valid_ipv6_syntax() {
 	[[ "$ip" == *:* ]] || return 1
 	[[ "$ip" =~ ^[0-9a-fA-F:]+$ ]] || return 1
 
-	# 不允许出现多个压缩符号
 	if [[ "$ip" == *::*::* ]]; then
 		return 1
 	fi
@@ -131,17 +130,14 @@ parse_target() {
 	local target="$1"
 	local ip mask start_ip end_ip start_num end_num
 
-	# 去除首尾空白
 	target="$(printf '%s' "$target" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
 	[ -n "$target" ] || return 1
 
-	# IPv4 单地址
 	if valid_ipv4 "$target"; then
 		echo "ipv4:single:$target"
 		return 0
 	fi
 
-	# IPv4 范围
 	if [[ "$target" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}-([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
 		start_ip="${target%-*}"
 		end_ip="${target#*-}"
@@ -158,7 +154,6 @@ parse_target() {
 		return 1
 	fi
 
-	# IPv4 CIDR
 	if [[ "$target" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$ ]]; then
 		ip="${target%/*}"
 		mask="${target#*/}"
@@ -170,13 +165,11 @@ parse_target() {
 		return 1
 	fi
 
-	# MAC 地址
 	if [[ "$target" =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]]; then
 		echo "mac:single:$(printf '%s' "$target" | tr 'A-F' 'a-f')"
 		return 0
 	fi
 
-	# IPv6 CIDR
 	if [[ "$target" == */* ]]; then
 		ip="${target%/*}"
 		mask="${target##*/}"
@@ -190,7 +183,6 @@ parse_target() {
 		return 1
 	fi
 
-	# IPv6 单地址
 	if valid_ipv6_syntax "$target"; then
 		echo "ipv6:single:$target"
 		return 0
@@ -364,7 +356,6 @@ stop_firewall() {
 	return 0
 }
 
-# 直接按目标地址添加阻止规则
 add_target() {
 	local target="$1"
 	local parsed type subtype value set_name ipset_name
@@ -383,8 +374,6 @@ add_target() {
 			return 1
 		}
 
-		# 已存在则视为成功；查询失败时继续尝试添加，
-		# 由 nft add 的返回值决定是否成功。
 		if nft get element inet timecontrol "$set_name" "{ $value }" >/dev/null 2>&1; then
 			dbg "目标已存在: $target"
 			return 0
@@ -431,7 +420,6 @@ add_target() {
 	return 0
 }
 
-# 直接按目标地址删除阻止规则
 del_target() {
 	local target="$1"
 	local parsed type subtype value set_name ipset_name contents
@@ -456,15 +444,25 @@ del_target() {
 				return 1
 			}
 		else
-			# 查询元素失败时，再读取集合确认集合本身仍可访问。
-			# 无法可靠确认时不报告成功。
 			contents="$(nft list set inet timecontrol "$set_name" 2>/dev/null)" || {
 				info "无法确认目标是否存在: $target"
 				return 1
 			}
 
-			if printf '%s\n' "$contents" | grep -Fq -- "$value"; then
-				info "目标查询失败但集合中仍有匹配内容，拒绝误删: $target"
+			# 按完整元素匹配，避免地址子串造成误判。
+			if printf '%s\n' "$contents" | awk -v wanted="$value" '
+				/elements[[:space:]]*=/ {
+					line=$0
+					sub(/^.*elements[[:space:]]*=[[:space:]]*/, "", line)
+					gsub(/[{},]/, " ", line)
+					n=split(line, items, /[[:space:]]+/)
+					for (i=1; i<=n; i++) {
+						if (items[i] == wanted) found=1
+					}
+				}
+				END { exit(found ? 0 : 1) }
+			'; then
+				info "目标查询失败但集合中仍存在该元素，拒绝误删: $target"
 				return 1
 			fi
 
@@ -497,7 +495,6 @@ del_target() {
 	return 0
 }
 
-# 兼容旧版规则ID入口
 add_device() {
 	local id="$1"
 	local target
@@ -592,7 +589,6 @@ case "$crrun" in
 		check_firewall_tool || exit 1
 		info "启动TimeControl防火墙"
 
-		# 只清理本插件自己的防火墙表/规则。
 		stop_firewall || {
 			info "清理旧防火墙状态失败"
 			exit 1
