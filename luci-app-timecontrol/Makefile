@@ -7,7 +7,8 @@ PKG_LICENSE:=Apache-2.0
 
 LUCI_TITLE:=LuCI support for timecontrol for nftables
 LUCI_DESCRIPTION:=LuCI support for Easy timecontrol for nftables(Internet time control).
-LUCI_DEPENDS:=+luci-base +bc +nftables +bash +conntrack
+LUCI_DEPENDS:=+luci-base +bc +nftables +bash +conntrack \
+	+iptables-nft +ip6tables-nft +ipset
 LUCI_PKGARCH:=all
 
 PKG_VERSION:=3.2.4
