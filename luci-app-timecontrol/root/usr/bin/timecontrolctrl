@@ -41,14 +41,65 @@ is_uint() {
 	esac
 }
 
+# 判断数据库是否包含实际数据行。
+# 空文件、空行和以 # 开头的注释不算有效记录。
+database_has_records() {
+	local db_file="$1"
+
+	[ -f "$db_file" ] || return 1
+	[ -r "$db_file" ] || return 2
+
+	awk '
+		{
+			line=$0
+			sub(/^[[:space:]]+/, "", line)
+			sub(/[[:space:]]+$/, "", line)
+
+			if (line != "" && line !~ /^#/) {
+				found=1
+				exit
+			}
+		}
+		END {
+			if (found) exit 0
+			exit 1
+		}
+	' "$db_file"
+}
+
 init_dirs() {
+	local new_db_status
+	local old_db_status
+
 	mkdir -p "$DURATION_DIR" /var/run /var/log || return 1
 
-	# 迁移旧版易失目录中的数据；仅在新数据库不存在或为空时迁移。
-	if [ -s "$LEGACY_DURATION_DB" ] &&
-		{ [ ! -s "$DURATION_DB" ] || [ ! -f "$DURATION_DB" ]; }; then
+	# 检查新数据库是否包含实际计时记录。
+	database_has_records "$DURATION_DB"
+	new_db_status=$?
+
+	# 检查旧数据库是否包含实际计时记录。
+	database_has_records "$LEGACY_DURATION_DB"
+	old_db_status=$?
+
+	# 读取数据库发生错误时，不进行迁移，避免误覆盖数据。
+	if [ "$new_db_status" -gt 1 ] || [ "$old_db_status" -gt 1 ]; then
+		info "检查计时数据库失败，停止初始化以保护数据"
+		return 1
+	fi
+
+	# 新数据库没有有效记录，而旧数据库存在有效记录时才迁移。
+	# 空文件、空行和纯注释文件均允许迁移。
+	if [ "$new_db_status" -eq 1 ] &&
+		[ "$old_db_status" -eq 0 ]; then
+
 		cp "$LEGACY_DURATION_DB" "${DURATION_DB}.migration" || return 1
-		mv "${DURATION_DB}.migration" "$DURATION_DB" || return 1
+
+		mv "${DURATION_DB}.migration" "$DURATION_DB" || {
+			rm -f "${DURATION_DB}.migration"
+			return 1
+		}
+
+		info "已从旧版目录迁移计时数据库"
 	fi
 
 	[ -f "$DURATION_DB" ] || : > "$DURATION_DB" || return 1
