@@ -7,7 +7,7 @@
 crrun=$1
 crid=$2
 NAME=timecontrol
-DEBUG=1  # 开启调试
+DEBUG=1
 
 config_t_get() {
     local index=${3:-0}
@@ -22,11 +22,11 @@ bin_nft=$(which nft 2>/dev/null)
 bin_iptables=$(which iptables 2>/dev/null)
 bin_ip6tables=$(which ip6tables 2>/dev/null)
 bin_conntrack=$(which conntrack 2>/dev/null)
+bin_ipset=$(which ipset 2>/dev/null)
 
 nftables_ver=0
 iptables_ver=0
 
-# 获取配置
 chain=$(config_t_get timecontrol chain 0 "forward")
 list_type=$(config_t_get timecontrol list_type 0 "blacklist")
 
@@ -145,7 +145,7 @@ check_firewall_tool() {
     if [ -x "$bin_nft" ]; then
         nftables_ver=1
         dbg "检测到nftables: $bin_nft"
-    elif [ -x "$bin_iptables" ] && [ -x "$bin_ip6tables" ]; then
+    elif [ -x "$bin_iptables" ] && [ -x "$bin_ip6tables" ] && [ -x "$bin_ipset" ]; then
         iptables_ver=1
         dbg "检测到iptables: $bin_iptables, $bin_ip6tables"
     else
@@ -165,22 +165,79 @@ init_firewall() {
         nft delete table inet timecontrol 2>/dev/null
         sleep 1
 
-        nft add table inet timecontrol
-        nft add chain inet timecontrol forward "{ type filter hook forward priority -100; policy accept; }"
+        if ! nft add table inet timecontrol; then
+            info "错误: 创建nftables表失败"
+            stop_firewall
+            return 1
+        fi
 
-        nft add set inet timecontrol blacklist "{ type ipv4_addr; flags interval; }"
-        nft add set inet timecontrol blacklist6 "{ type ipv6_addr; flags interval; }"
-        nft add set inet timecontrol blacklist_mac "{ type ether_addr; }"
+        if ! nft add chain inet timecontrol forward "{ type filter hook forward priority -100; policy accept; }"; then
+            info "错误: 创建FORWARD链失败"
+            stop_firewall
+            return 1
+        fi
 
-        nft add rule inet timecontrol forward ip saddr @blacklist drop
-        nft add rule inet timecontrol forward ip6 saddr @blacklist6 drop
-        nft add rule inet timecontrol forward ether saddr @blacklist_mac drop
+        if ! nft add set inet timecontrol blacklist "{ type ipv4_addr; flags interval; }"; then
+            info "错误: 创建IPv4黑名单失败"
+            stop_firewall
+            return 1
+        fi
+
+        if ! nft add set inet timecontrol blacklist6 "{ type ipv6_addr; flags interval; }"; then
+            info "错误: 创建IPv6黑名单失败"
+            stop_firewall
+            return 1
+        fi
+
+        if ! nft add set inet timecontrol blacklist_mac "{ type ether_addr; }"; then
+            info "错误: 创建MAC黑名单失败"
+            stop_firewall
+            return 1
+        fi
+
+        if ! nft add rule inet timecontrol forward ip saddr @blacklist drop; then
+            info "错误: 添加IPv4 FORWARD规则失败"
+            stop_firewall
+            return 1
+        fi
+
+        if ! nft add rule inet timecontrol forward ip6 saddr @blacklist6 drop; then
+            info "错误: 添加IPv6 FORWARD规则失败"
+            stop_firewall
+            return 1
+        fi
+
+        if ! nft add rule inet timecontrol forward ether saddr @blacklist_mac drop; then
+            info "错误: 添加MAC FORWARD规则失败"
+            stop_firewall
+            return 1
+        fi
 
         if [ "$StrongCHAIN" -eq 1 ]; then
-            nft add chain inet timecontrol input "{ type filter hook input priority -100; policy accept; }"
-            nft add rule inet timecontrol input ip saddr @blacklist drop
-            nft add rule inet timecontrol input ip6 saddr @blacklist6 drop
-            nft add rule inet timecontrol input ether saddr @blacklist_mac drop
+            if ! nft add chain inet timecontrol input "{ type filter hook input priority -100; policy accept; }"; then
+                info "错误: 创建INPUT链失败"
+                stop_firewall
+                return 1
+            fi
+
+            if ! nft add rule inet timecontrol input ip saddr @blacklist drop; then
+                info "错误: 添加IPv4 INPUT规则失败"
+                stop_firewall
+                return 1
+            fi
+
+            if ! nft add rule inet timecontrol input ip6 saddr @blacklist6 drop; then
+                info "错误: 添加IPv6 INPUT规则失败"
+                stop_firewall
+                return 1
+            fi
+
+            if ! nft add rule inet timecontrol input ether saddr @blacklist_mac drop; then
+                info "错误: 添加MAC INPUT规则失败"
+                stop_firewall
+                return 1
+            fi
+
             dbg "已启用强控制模式 (INPUT链)"
         fi
 
@@ -190,20 +247,35 @@ init_firewall() {
         dbg "初始化iptables"
 
         ipset create timecontrol_blacklist hash:net 2>/dev/null || {
-            ipset flush timecontrol_blacklist
-            dbg "已存在的ipset timecontrol_blacklist已清空"
+            if ! ipset flush timecontrol_blacklist; then
+                info "错误: 创建或清空IPv4 ipset失败"
+                stop_firewall
+                return 1
+            fi
         }
 
         ipset create timecontrol_blacklist6 hash:net family inet6 2>/dev/null || {
-            ipset flush timecontrol_blacklist6
-            dbg "已存在的ipset timecontrol_blacklist6已清空"
+            if ! ipset flush timecontrol_blacklist6; then
+                info "错误: 创建或清空IPv6 ipset失败"
+                stop_firewall
+                return 1
+            fi
         }
 
         iptables -D FORWARD -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null
         ip6tables -D FORWARD -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null
 
-        iptables -I FORWARD -m set --match-set timecontrol_blacklist src -j DROP
-        ip6tables -I FORWARD -m set --match-set timecontrol_blacklist6 src -j DROP
+        if ! iptables -I FORWARD -m set --match-set timecontrol_blacklist src -j DROP; then
+            info "错误: 添加IPv4 FORWARD规则失败"
+            stop_firewall
+            return 1
+        fi
+
+        if ! ip6tables -I FORWARD -m set --match-set timecontrol_blacklist6 src -j DROP; then
+            info "错误: 添加IPv6 FORWARD规则失败"
+            stop_firewall
+            return 1
+        fi
 
         dbg "已添加FORWARD规则"
 
@@ -211,13 +283,25 @@ init_firewall() {
             iptables -D INPUT -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null
             ip6tables -D INPUT -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null
 
-            iptables -I INPUT -m set --match-set timecontrol_blacklist src -j DROP
-            ip6tables -I INPUT -m set --match-set timecontrol_blacklist6 src -j DROP
+            if ! iptables -I INPUT -m set --match-set timecontrol_blacklist src -j DROP; then
+                info "错误: 添加IPv4 INPUT规则失败"
+                stop_firewall
+                return 1
+            fi
+
+            if ! ip6tables -I INPUT -m set --match-set timecontrol_blacklist6 src -j DROP; then
+                info "错误: 添加IPv6 INPUT规则失败"
+                stop_firewall
+                return 1
+            fi
 
             dbg "已启用强控制模式 (INPUT链)"
         fi
 
         info "iptables初始化完成"
+    else
+        info "错误: 未选择有效的防火墙后端"
+        return 1
     fi
 
     return 0
@@ -472,12 +556,14 @@ case "$crrun" in
         check_firewall_tool || exit 1
         info "启动时间控制"
         stop_firewall
-        init_firewall
-        if [ $? -eq 0 ]; then
+
+        if init_firewall; then
             info "时间控制启动成功"
             show_firewall_status
+            exit 0
         else
             info "时间控制启动失败"
+            exit 1
         fi
         ;;
 
