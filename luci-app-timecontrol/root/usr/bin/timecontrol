@@ -396,15 +396,18 @@ stop_firewall() {
 				return 1
 			}
 
-			if fw_has nft_table; then
-				nft_tables="$("$bin_nft" list tables 2>/dev/null)" || {
-					info "读取nftables表清单失败，保留所有权记录"
-					return 1
-				}
+			nft_tables="$("$bin_nft" list tables 2>/dev/null)" || {
+				info "读取nftables表清单失败，保留所有权记录"
+				return 1
+			}
 
-				if printf '%s\n' "$nft_tables" |
-					grep -Fqx 'table inet timecontrol'; then
+			if printf '%s\n' "$nft_tables" |
+				grep -Fqx 'table inet timecontrol'; then
+				if fw_has nft_table; then
 					"$bin_nft" delete table inet timecontrol || failed=1
+				else
+					info "发现未登记所有权的inet timecontrol表，拒绝删除并保留所有权记录"
+					return 1
 				fi
 			fi
 			;;
@@ -536,78 +539,84 @@ init_firewall() {
 	fi
 
 	if [ "$nftables_ver" -eq 1 ]; then
-		if nft list table inet timecontrol >/dev/null 2>&1; then
+		local existing_tables
+
+		existing_tables="$("$bin_nft" list tables 2>/dev/null)" || {
+			info "读取nftables表清单失败，拒绝初始化"
+			return 1
+		}
+
+		if printf '%s\n' "$existing_tables" |
+			grep -Fqx 'table inet timecontrol'; then
 			info "发现未登记归属的inet timecontrol表，拒绝覆盖"
 			return 1
 		fi
 
 		fw_create_state nft || return 1
 
-		nft add table inet timecontrol || {
-			rm -f "$FW_STATE"
+		"$bin_nft" add table inet timecontrol || {
 			init_firewall_failed "创建nftables表失败"
 			return 1
 		}
 
 		fw_mark nft_table || {
-			nft delete table inet timecontrol 2>/dev/null
-			rm -f "$FW_STATE"
+			"$bin_nft" delete table inet timecontrol 2>/dev/null
 			init_firewall_failed "登记nftables表所有权失败"
 			return 1
 		}
 
-		nft add chain inet timecontrol forward '{ type filter hook forward priority -100; policy accept; }' || {
+		"$bin_nft" add chain inet timecontrol forward '{ type filter hook forward priority -100; policy accept; }' || {
 			init_firewall_failed "创建nftables forward链失败"
 			return 1
 		}
 
-		nft add set inet timecontrol blacklist '{ type ipv4_addr; flags interval; }' || {
+		"$bin_nft" add set inet timecontrol blacklist '{ type ipv4_addr; flags interval; }' || {
 			init_firewall_failed "创建IPv4 nftables集合失败"
 			return 1
 		}
 
-		nft add set inet timecontrol blacklist6 '{ type ipv6_addr; flags interval; }' || {
+		"$bin_nft" add set inet timecontrol blacklist6 '{ type ipv6_addr; flags interval; }' || {
 			init_firewall_failed "创建IPv6 nftables集合失败"
 			return 1
 		}
 
-		nft add set inet timecontrol blacklist_mac '{ type ether_addr; }' || {
+		"$bin_nft" add set inet timecontrol blacklist_mac '{ type ether_addr; }' || {
 			init_firewall_failed "创建MAC nftables集合失败"
 			return 1
 		}
 
-		nft add rule inet timecontrol forward ip saddr @blacklist drop || {
+		"$bin_nft" add rule inet timecontrol forward ip saddr @blacklist drop || {
 			init_firewall_failed "创建IPv4 forward规则失败"
 			return 1
 		}
 
-		nft add rule inet timecontrol forward ip6 saddr @blacklist6 drop || {
+		"$bin_nft" add rule inet timecontrol forward ip6 saddr @blacklist6 drop || {
 			init_firewall_failed "创建IPv6 forward规则失败"
 			return 1
 		}
 
-		nft add rule inet timecontrol forward ether saddr @blacklist_mac drop || {
+		"$bin_nft" add rule inet timecontrol forward ether saddr @blacklist_mac drop || {
 			init_firewall_failed "创建MAC forward规则失败"
 			return 1
 		}
 
 		if [ "$StrongCHAIN" -eq 1 ]; then
-			nft add chain inet timecontrol input '{ type filter hook input priority -100; policy accept; }' || {
+			"$bin_nft" add chain inet timecontrol input '{ type filter hook input priority -100; policy accept; }' || {
 				init_firewall_failed "创建nftables input链失败"
 				return 1
 			}
 
-			nft add rule inet timecontrol input ip saddr @blacklist drop || {
+			"$bin_nft" add rule inet timecontrol input ip saddr @blacklist drop || {
 				init_firewall_failed "创建IPv4 input规则失败"
 				return 1
 			}
 
-			nft add rule inet timecontrol input ip6 saddr @blacklist6 drop || {
+			"$bin_nft" add rule inet timecontrol input ip6 saddr @blacklist6 drop || {
 				init_firewall_failed "创建IPv6 input规则失败"
 				return 1
 			}
 
-			nft add rule inet timecontrol input ether saddr @blacklist_mac drop || {
+			"$bin_nft" add rule inet timecontrol input ether saddr @blacklist_mac drop || {
 				init_firewall_failed "创建MAC input规则失败"
 				return 1
 			}
@@ -753,17 +762,17 @@ add_target() {
 	set_name="$(get_set_name "$type")" || return 1
 
 	if [ "$nftables_ver" -eq 1 ]; then
-		nft list set inet timecontrol "$set_name" >/dev/null 2>&1 || {
+		"$bin_nft" list set inet timecontrol "$set_name" >/dev/null 2>&1 || {
 			info "防火墙集合不存在: $set_name"
 			return 1
 		}
 
-		if nft get element inet timecontrol "$set_name" "{ $value }" >/dev/null 2>&1; then
+		if "$bin_nft" get element inet timecontrol "$set_name" "{ $value }" >/dev/null 2>&1; then
 			dbg "目标已存在: $target"
 			return 0
 		fi
 
-		nft add element inet timecontrol "$set_name" "{ $value }" || {
+		"$bin_nft" add element inet timecontrol "$set_name" "{ $value }" || {
 			info "添加目标失败: $target"
 			return 1
 		}
@@ -817,18 +826,18 @@ del_target() {
 	set_name="$(get_set_name "$type")" || return 1
 
 	if [ "$nftables_ver" -eq 1 ]; then
-		nft list set inet timecontrol "$set_name" >/dev/null 2>&1 || {
+		"$bin_nft" list set inet timecontrol "$set_name" >/dev/null 2>&1 || {
 			info "防火墙集合不存在，无法确认删除状态: $set_name"
 			return 1
 		}
 
-		if nft get element inet timecontrol "$set_name" "{ $value }" >/dev/null 2>&1; then
-			nft delete element inet timecontrol "$set_name" "{ $value }" || {
+		if "$bin_nft" get element inet timecontrol "$set_name" "{ $value }" >/dev/null 2>&1; then
+			"$bin_nft" delete element inet timecontrol "$set_name" "{ $value }" || {
 				info "删除目标失败: $target"
 				return 1
 			}
 		else
-			contents="$(nft list set inet timecontrol "$set_name" 2>/dev/null)" || {
+			contents="$("$bin_nft" list set inet timecontrol "$set_name" 2>/dev/null)" || {
 				info "无法确认目标是否存在: $target"
 				return 1
 			}
@@ -916,7 +925,7 @@ show_firewall_status() {
 	echo "控制强度: $chain"
 
 	if [ "$nftables_ver" -eq 1 ]; then
-		nft list table inet timecontrol 2>/dev/null || echo "未找到timecontrol表"
+		"$bin_nft" list table inet timecontrol 2>/dev/null || echo "未找到timecontrol表"
 	elif [ "$iptables_ver" -eq 1 ]; then
 		echo "IPv4 FORWARD:"
 		iptables -S FORWARD 2>/dev/null | grep -F timecontrol || true
