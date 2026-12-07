@@ -1,21 +1,42 @@
 {
-"luci-app-timecontrol": {
-"description": "Grant access to LuCI app timecontrol",
-"read": {
-"uci": ["timecontrol"],
-"ubus": {
-"file": ["exec", "list", "stat", "read"],
-"uci": [""],
-"timecontrol": [""]
-}
-},
-"write": {
-"uci": ["timecontrol"],
-"ubus": {
-"timecontrol": [""],
-"file": ["write"],
-"uci": [""]
-}
-}
-}
+  "luci-app-timecontrol": {
+    "description": "Grant access to LuCI app timecontrol",
+    "read": {
+      "uci": [
+        "timecontrol"
+      ],
+      "cgi-io": [
+        "download"
+      ],
+      "file": {
+        "/bin/ps w": [
+          "exec"
+        ],
+        "/var/log/timecontrol.log": [
+          "read"
+        ]
+      },
+      "ubus": {
+        "file": [
+          "exec",
+          "list",
+          "stat",
+          "read"
+        ]
+      }
+    },
+    "write": {
+      "uci": [
+        "timecontrol"
+      ],
+      "cgi-io": [
+        "exec"
+      ],
+      "file": {
+        "/usr/libexec/timecontrol-call clear_log": [
+          "exec"
+        ]
+      }
+    }
+  }
 }
