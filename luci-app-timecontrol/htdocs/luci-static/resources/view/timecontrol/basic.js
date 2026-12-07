@@ -1,7 +1,6 @@
 
 // SPDX-License-Identifier: Apache-2.0
 /*
-
  * Copyright (C) 2022-2026 sirpdboy <herboy2008@gmail.com>
  */
 'use strict';
@@ -19,16 +18,15 @@ function checkTimeControlProcess() {
         if (res.code !== 0) {
             return { running: false, pid: null };
         }
-        
+
         var lines = res.stdout.split('\n');
         var running = false;
         var pid = null;
-        
+
         for (var i = 0; i < lines.length; i++) {
             var line = lines[i];
             if (line.includes('timecontrolctrl')) {
                 running = true;
-                // 提取PID
                 var match = line.match(/^\s*(\d+)/);
                 if (match) {
                     pid = match[1];
@@ -36,8 +34,8 @@ function checkTimeControlProcess() {
                 break;
             }
         }
-        
-        return { running: running, pid: null };
+
+        return { running: running, pid: pid };
     }).catch(function() {
         return { running: false, pid: null };
     });
@@ -46,17 +44,17 @@ function checkTimeControlProcess() {
 function renderServiceStatus(isRunning, pid) {
     var statusText = isRunning ? _('RUNNING') : _('NOT RUNNING');
     var color = isRunning ? 'green' : 'red';
-    var icon = isRunning ? '✓' : '✗'; 
-    
+    var icon = isRunning ? '✓' : '✗';
+
     var statusHtml = String.format(
         '<em><span style="color:%s">%s <strong>%s %s</strong></span></em>',
         color, icon, _('TimeControl Service'), statusText
     );
-    
+
     if (isRunning && pid) {
         statusHtml += ' <small>(PID: ' + pid + ')</small>';
     }
-    
+
     return statusHtml;
 }
 
@@ -138,20 +136,20 @@ return view.extend({
         s = m.section(form.TypedSection);
         s.anonymous = true;
         s.render = function() {
-            var statusView = E('p', { id: 'service_status' }, 
+            var statusView = E('p', { id: 'service_status' },
                 '<span class="spinning"> </span> ' + _('Checking service status...'));
-            
+
             checkTimeControlProcess()
                 .then(function(res) {
                     var status = renderServiceStatus(res.running, res.pid);
                     statusView.innerHTML = status;
                 })
                 .catch(function(err) {
-                    statusView.innerHTML = '<span style="color:orange">⚠ ' + 
+                    statusView.innerHTML = '<span style="color:orange">⚠ ' +
                         _('Status check failed') + '</span>';
                     console.error('Status check error:', err);
                 });
-            
+
             poll.add(function() {
                 return checkTimeControlProcess()
                     .then(function(res) {
@@ -159,20 +157,20 @@ return view.extend({
                         statusView.innerHTML = status;
                     })
                     .catch(function(err) {
-                        statusView.innerHTML = '<span style="color:orange">⚠ ' + 
+                        statusView.innerHTML = '<span style="color:orange">⚠ ' +
                             _('Status check failed') + '</span>';
                         console.error('Status check error:', err);
                     });
-            }, 5); 
+            }, 5);
 
             poll.start();
-            return E('div', { class: 'cbi-section', id: 'status_bar' }, [ 
+            return E('div', { class: 'cbi-section', id: 'status_bar' }, [
                 statusView,
                 E('div', { 'style': 'text-align: right; font-style: italic;' }, [
                     E('span', {}, [
                         _('© github '),
-                        E('a', { 
-                            'href': 'https://github.com/sirpdboy', 
+                        E('a', {
+                            'href': 'https://github.com/sirpdboy',
                             'target': '_blank',
                             'style': 'text-decoration: none;'
                         }, 'by sirpdboy')
@@ -180,6 +178,7 @@ return view.extend({
                 ])
             ]);
         };
+
         s = m.section(form.TypedSection, 'timecontrol');
         s.anonymous = true;
         s.addremove = false;
@@ -198,7 +197,7 @@ return view.extend({
         o.default = 'forward';
         o.rmempty = false;
 
-        var s = m.section(form.TableSection, 'device',  _('Device Rules'));
+        var s = m.section(form.TableSection, 'device', _('Device Rules'));
         s.addremove = true;
         s.anonymous = true;
         s.sortable = false;
@@ -210,12 +209,12 @@ return view.extend({
         o = s.option(form.Flag, 'enable', _('Enabled'));
         o.rmempty = false;
         o.default = '1';
-        
+
         o = s.option(form.Value, 'mac', _('IP/MAC Address'));
         o.rmempty = false;
         if (hosts) {
             var hostOptions = {};
-            
+
             Object.keys(hosts).forEach(function(mac) {
                 var host = hosts[mac];
                 var name = host.name || _(' ');
@@ -223,17 +222,18 @@ return view.extend({
 
                 if (ips.length > 0) {
                     ips.forEach(function(ip) {
-                        var macDisplay = 'MAC: %s (%s - %s)'.format(mac,ip, name);
+                        var macDisplay = 'MAC: %s (%s - %s)'.format(mac, ip, name);
                         hostOptions['mac:' + mac] = macDisplay;
                         var ipDisplay = 'IP: %s (%s - %s)'.format(ip, mac, name);
                         hostOptions['ip:' + ip] = ipDisplay;
                     });
                 }
             });
+
             var sortedKeys = Object.keys(hostOptions).sort(function(a, b) {
                 return hostOptions[a].localeCompare(hostOptions[b]);
             });
-            
+
             sortedKeys.forEach(function(key) {
                 if (key.startsWith('ip:')) {
                     o.value(key.substring(3), hostOptions[key]);
@@ -254,25 +254,24 @@ return view.extend({
         o.value('combined', _('Combined Control (allow in period + limit duration)'));
         o.default = 'period';
         o.rmempty = false;
-        o.onchange = function(ev, mode) {
-            var row = this.map.findElement('id', this.cbid(this.section_id));
+        o.onchange = function(ev, section_id, mode) {
+            var row = this.map.findElement('id', this.cbid(section_id));
             if (row) {
-                // 显示/隐藏相关字段
                 var startTime = row.querySelector('[data-field="timestart"]');
                 var endTime = row.querySelector('[data-field="timeend"]');
                 var duration = row.querySelector('[data-field="duration"]');
                 var useDuration = row.querySelector('[data-field="use_duration"]');
                 var resetCycle = row.querySelector('[data-field="reset_cycle"]');
-                
-                if (startTime) startTime.parentElement.style.display = 
+
+                if (startTime) startTime.parentElement.style.display =
                     (mode === 'period' || mode === 'combined') ? '' : 'none';
-                if (endTime) endTime.parentElement.style.display = 
+                if (endTime) endTime.parentElement.style.display =
                     (mode === 'period' || mode === 'combined') ? '' : 'none';
-                if (duration) duration.parentElement.style.display = 
+                if (duration) duration.parentElement.style.display =
                     (mode === 'duration' || mode === 'combined') ? '' : 'none';
-                if (useDuration) useDuration.parentElement.style.display = 
+                if (useDuration) useDuration.parentElement.style.display =
                     (mode === 'combined') ? '' : 'none';
-                if (resetCycle) resetCycle.parentElement.style.display = 
+                if (resetCycle) resetCycle.parentElement.style.display =
                     (mode === 'duration' || mode === 'combined') ? '' : 'none';
             }
         };
