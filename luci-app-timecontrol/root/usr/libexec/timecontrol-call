@@ -8,15 +8,23 @@ LOG_FILE="/var/log/timecontrol.log"
 case "$1" in
     clear_log)
         if [ -f "$LOG_FILE" ]; then
-            : > "$LOG_FILE" || exit 1
+            if ! : > "$LOG_FILE"; then
+                printf '%s\n' 'TIMECONTROL_LOG_CLEAR_FAILED'
+                exit 1
+            fi
         else
-            touch "$LOG_FILE" || exit 1
+            if ! touch "$LOG_FILE"; then
+                printf '%s\n' 'TIMECONTROL_LOG_CLEAR_FAILED'
+                exit 1
+            fi
         fi
+
+        printf '%s\n' 'TIMECONTROL_LOG_CLEARED'
         exit 0
         ;;
 
     *)
-        echo "错误：不支持的操作"
+        printf '%s\n' '错误：不支持的操作'
         exit 1
         ;;
 esac
