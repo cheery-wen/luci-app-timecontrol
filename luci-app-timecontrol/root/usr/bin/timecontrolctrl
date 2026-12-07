@@ -373,17 +373,45 @@ update_device_status() {
     fi
 }
 
+
 # 主处理循环
 main_loop() {
     info "时间控制守护进程启动"
     init_dirs
 
+    # init.d 启动守护进程前已经初始化防火墙
+    local firewall_active=1
+
     while :; do
         dbg "开始检查设备"
 
-        [ -z "$(get_enabled_devices)" ] && timecontrol stop && break
+        local enabled_devices
+        enabled_devices=$(get_enabled_devices)
 
-        for id in $(get_enabled_devices); do
+        # 没有启用设备时停止防火墙，但不退出守护进程
+        if [ -z "$enabled_devices" ]; then
+            if [ "$firewall_active" -eq 1 ]; then
+                info "没有启用的设备，停止时间控制防火墙"
+                timecontrol stop
+                firewall_active=0
+            fi
+
+            sleep 60
+            continue
+        fi
+
+        # 设备重新启用时恢复防火墙
+        if [ "$firewall_active" -eq 0 ]; then
+            info "检测到启用设备，重新初始化防火墙"
+            timecontrol start || {
+                info "防火墙初始化失败，稍后重试"
+                sleep 60
+                continue
+            }
+            firewall_active=1
+        fi
+
+        for id in $enabled_devices; do
             if check_device_control "$id"; then
                 update_device_status "$id" 0
             else
@@ -394,6 +422,7 @@ main_loop() {
         sleep 60
     done
 }
+
 
 # 启动
 main_loop
