@@ -58,40 +58,6 @@ OpenWrt 上网时间控制插件，用于管理指定网络设备的上网时间
 
 ---
 
-项目目录
-
-luci-app-timecontrol/
-├── .github/
-│   └── workflows/
-│       └── Build.yml
-├── README.md
-└── luci-app-timecontrol/
-    ├── Makefile
-    ├── htdocs/
-    │   └── luci-static/resources/view/timecontrol/
-    │       ├── basic.js
-    │       └── log.js
-    ├── po/
-    │   └── zh_Hans/
-    │       └── timecontrol.po
-    └── root/
-        ├── etc/
-        │   ├── config/timecontrol
-        │   ├── init.d/timecontrol
-        │   └── uci-defaults/luci-timecontrol
-        └── usr/
-            ├── bin/
-            │   ├── timecontrol
-            │   ├── timecontrol-log
-            │   └── timecontrolctrl
-            ├── libexec/
-            │   └── timecontrol-call
-            └── share/
-                ├── luci/menu.d/
-                │   └── luci-app-timecontrol.json
-                └── rpcd/acl.d/
-                    └── luci-app-timecontrol.json
-
 软件依赖
 
 Makefile 中声明的依赖：
