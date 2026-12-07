@@ -89,6 +89,9 @@ valid_ipv6_syntax() {
 	[[ "$ip" == *:* ]] || return 1
 	[[ "$ip" =~ ^[0-9a-fA-F:]+$ ]] || return 1
 
+	# IPv6 压缩符号两侧不能再出现额外冒号，拒绝 ::: 等非法形式。
+	[[ "$ip" != *:::* ]] || return 1
+
 	if [[ "$ip" == *::*::* ]]; then
 		return 1
 	fi
