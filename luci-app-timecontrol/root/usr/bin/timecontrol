@@ -11,6 +11,8 @@ DEBUG=0
 
 LOG_FILE="/var/log/timecontrol.log"
 IDLIST="/var/${NAME}.idlist"
+FW_STATE="/var/run/${NAME}.firewall.state"
+BOOT_ID="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)"
 
 bin_nft="$(command -v nft 2>/dev/null)"
 bin_iptables="$(command -v iptables 2>/dev/null)"
@@ -258,76 +260,190 @@ flush_connections() {
 	return 0
 }
 
-rollback_firewall_init() {
-	local failed=0
+# 所有权记录仅在当前启动周期有效；没有记录时不按固定名称删除任何对象。
+fw_valid() {
+	[ -n "$BOOT_ID" ] && [ -r "$FW_STATE" ] && grep -Fqx "boot_id=$BOOT_ID" "$FW_STATE"
+}
 
-	if [ "$nftables_ver" -eq 1 ]; then
-		if nft list table inet timecontrol >/dev/null 2>&1; then
-			nft delete table inet timecontrol || failed=1
-		fi
-	elif [ "$iptables_ver" -eq 1 ]; then
-		remove_iptables_rule "$bin_iptables" FORWARD timecontrol_blacklist || failed=1
-		remove_iptables_rule "$bin_iptables" INPUT timecontrol_blacklist || failed=1
-		remove_iptables_rule "$bin_ip6tables" FORWARD timecontrol_blacklist6 || failed=1
-		remove_iptables_rule "$bin_ip6tables" INPUT timecontrol_blacklist6 || failed=1
+fw_has() {
+	fw_valid && grep -Fqx "$1=1" "$FW_STATE"
+}
 
-		ipset destroy timecontrol_blacklist 2>/dev/null || true
-		ipset destroy timecontrol_blacklist6 2>/dev/null || true
-	fi
+fw_create_state() {
+	local backend="$1" tmp="${FW_STATE}.tmp"
 
-	if [ "$failed" -ne 0 ]; then
-		info "防火墙初始化失败后的回滚未能全部完成，请检查防火墙状态"
+	[ -n "$BOOT_ID" ] || return 1
+
+	umask 077
+	printf 'boot_id=%s\nbackend=%s\n' "$BOOT_ID" "$backend" > "$tmp" || return 1
+	chmod 600 "$tmp" 2>/dev/null
+
+	mv "$tmp" "$FW_STATE" || {
+		rm -f "$tmp"
 		return 1
-	fi
+	}
+}
 
-	info "已清理初始化失败时创建的防火墙状态"
+fw_mark() {
+	local key="$1" tmp="${FW_STATE}.tmp"
+
+	fw_valid || return 1
+	grep -Fqx "$key=1" "$FW_STATE" && return 0
+
+	cat "$FW_STATE" > "$tmp" || return 1
+	printf '%s=1\n' "$key" >> "$tmp" || {
+		rm -f "$tmp"
+		return 1
+	}
+
+	chmod 600 "$tmp" 2>/dev/null
+
+	mv "$tmp" "$FW_STATE" || {
+		rm -f "$tmp"
+		return 1
+	}
+}
+
+remove_iptables_rule() {
+	local tool="$1"
+	local chain_name="$2"
+	local set_name="$3"
+
+	"$tool" -D "$chain_name" -m set --match-set "$set_name" src -j DROP
+}
+
+stop_firewall() {
+	local backend failed=0
+
+	[ -e "$FW_STATE" ] || {
+		rm -f "$IDLIST"
+		return 0
+	}
+
+	fw_valid || {
+		info "防火墙所有权记录无效或不属于当前启动周期，拒绝删除同名对象"
+		return 1
+	}
+
+	backend="$(sed -n 's/^backend=//p' "$FW_STATE" | head -n 1)"
+
+	case "$backend" in
+		nft)
+			[ -x "$bin_nft" ] || {
+				info "nft命令不可用，保留所有权记录"
+				return 1
+			}
+
+			if fw_has nft_table && nft list table inet timecontrol >/dev/null 2>&1; then
+				nft delete table inet timecontrol || failed=1
+			fi
+			;;
+
+		iptables)
+			[ -x "$bin_iptables" ] && [ -x "$bin_ip6tables" ] && [ -x "$bin_ipset" ] || {
+				info "iptables/ipset命令不可用，保留所有权记录"
+				return 1
+			}
+
+			fw_has rule4_forward && remove_iptables_rule "$bin_iptables" FORWARD timecontrol_blacklist || {
+				fw_has rule4_forward && failed=1
+			}
+
+			fw_has rule6_forward && remove_iptables_rule "$bin_ip6tables" FORWARD timecontrol_blacklist6 || {
+				fw_has rule6_forward && failed=1
+			}
+
+			fw_has rule4_input && remove_iptables_rule "$bin_iptables" INPUT timecontrol_blacklist || {
+				fw_has rule4_input && failed=1
+			}
+
+			fw_has rule6_input && remove_iptables_rule "$bin_ip6tables" INPUT timecontrol_blacklist6 || {
+				fw_has rule6_input && failed=1
+			}
+
+			if [ "$failed" -eq 0 ]; then
+				fw_has ipset4 && ipset destroy timecontrol_blacklist || {
+					fw_has ipset4 && failed=1
+				}
+
+				fw_has ipset6 && ipset destroy timecontrol_blacklist6 || {
+					fw_has ipset6 && failed=1
+				}
+			fi
+			;;
+
+		*)
+			info "所有权记录后端类型无效，拒绝清理"
+			return 1
+			;;
+	esac
+
+	[ "$failed" -eq 0 ] || {
+		info "防火墙对象清理失败，保留所有权记录"
+		return 1
+	}
+
+	rm -f "$FW_STATE" "${FW_STATE}.tmp" "$IDLIST"
+	info "本插件拥有的防火墙对象已清理"
 	return 0
+}
+
+rollback_firewall_init() {
+	stop_firewall
 }
 
 init_firewall_failed() {
 	local message="$1"
 
 	info "$message"
-	rollback_firewall_init || info "初始化失败回滚过程存在错误"
+	rollback_firewall_init || info "初始化失败回滚未能全部完成"
 	return 1
 }
 
 init_firewall() {
 	info "初始化防火墙规则"
 
+	if [ -e "$FW_STATE" ]; then
+		stop_firewall || return 1
+	fi
+
 	if [ "$nftables_ver" -eq 1 ]; then
 		if nft list table inet timecontrol >/dev/null 2>&1; then
-			nft delete table inet timecontrol || {
-				init_firewall_failed "删除旧nftables表失败"
-				return 1
-			}
+			info "发现未登记归属的inet timecontrol表，拒绝覆盖"
+			return 1
 		fi
 
+		fw_create_state nft || return 1
+
 		nft add table inet timecontrol || {
+			rm -f "$FW_STATE"
 			init_firewall_failed "创建nftables表失败"
 			return 1
 		}
 
-		nft add chain inet timecontrol forward \
-			'{ type filter hook forward priority -100; policy accept; }' || {
+		fw_mark nft_table || {
+			nft delete table inet timecontrol 2>/dev/null
+			rm -f "$FW_STATE"
+			init_firewall_failed "登记nftables表所有权失败"
+			return 1
+		}
+
+		nft add chain inet timecontrol forward '{ type filter hook forward priority -100; policy accept; }' || {
 			init_firewall_failed "创建nftables forward链失败"
 			return 1
 		}
 
-		nft add set inet timecontrol blacklist \
-			'{ type ipv4_addr; flags interval; }' || {
+		nft add set inet timecontrol blacklist '{ type ipv4_addr; flags interval; }' || {
 			init_firewall_failed "创建IPv4 nftables集合失败"
 			return 1
 		}
 
-		nft add set inet timecontrol blacklist6 \
-			'{ type ipv6_addr; flags interval; }' || {
+		nft add set inet timecontrol blacklist6 '{ type ipv6_addr; flags interval; }' || {
 			init_firewall_failed "创建IPv6 nftables集合失败"
 			return 1
 		}
 
-		nft add set inet timecontrol blacklist_mac \
-			'{ type ether_addr; }' || {
+		nft add set inet timecontrol blacklist_mac '{ type ether_addr; }' || {
 			init_firewall_failed "创建MAC nftables集合失败"
 			return 1
 		}
@@ -336,18 +452,19 @@ init_firewall() {
 			init_firewall_failed "创建IPv4 forward规则失败"
 			return 1
 		}
+
 		nft add rule inet timecontrol forward ip6 saddr @blacklist6 drop || {
 			init_firewall_failed "创建IPv6 forward规则失败"
 			return 1
 		}
+
 		nft add rule inet timecontrol forward ether saddr @blacklist_mac drop || {
 			init_firewall_failed "创建MAC forward规则失败"
 			return 1
 		}
 
 		if [ "$StrongCHAIN" -eq 1 ]; then
-			nft add chain inet timecontrol input \
-				'{ type filter hook input priority -100; policy accept; }' || {
+			nft add chain inet timecontrol input '{ type filter hook input priority -100; policy accept; }' || {
 				init_firewall_failed "创建nftables input链失败"
 				return 1
 			}
@@ -356,10 +473,12 @@ init_firewall() {
 				init_firewall_failed "创建IPv4 input规则失败"
 				return 1
 			}
+
 			nft add rule inet timecontrol input ip6 saddr @blacklist6 drop || {
 				init_firewall_failed "创建IPv6 input规则失败"
 				return 1
 			}
+
 			nft add rule inet timecontrol input ether saddr @blacklist_mac drop || {
 				init_firewall_failed "创建MAC input规则失败"
 				return 1
@@ -371,48 +490,84 @@ init_firewall() {
 	fi
 
 	if [ "$iptables_ver" -eq 1 ]; then
-		ipset create timecontrol_blacklist hash:net -exist || {
+		if ipset list timecontrol_blacklist >/dev/null 2>&1 ||
+			ipset list timecontrol_blacklist6 >/dev/null 2>&1 ||
+			"$bin_iptables" -C FORWARD -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null ||
+			"$bin_ip6tables" -C FORWARD -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null ||
+			"$bin_iptables" -C INPUT -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null ||
+			"$bin_ip6tables" -C INPUT -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null; then
+			info "发现未登记归属的同名ipset集合或iptables规则，拒绝覆盖"
+			return 1
+		fi
+
+		fw_create_state iptables || return 1
+
+		ipset create timecontrol_blacklist hash:net || {
 			init_firewall_failed "创建IPv4 ipset集合失败"
 			return 1
 		}
-		ipset flush timecontrol_blacklist || {
-			init_firewall_failed "清空IPv4 ipset集合失败"
+
+		fw_mark ipset4 || {
+			ipset destroy timecontrol_blacklist 2>/dev/null
+			init_firewall_failed "登记IPv4 ipset所有权失败"
 			return 1
 		}
 
-		ipset create timecontrol_blacklist6 hash:net family inet6 -exist || {
+		ipset create timecontrol_blacklist6 hash:net family inet6 || {
 			init_firewall_failed "创建IPv6 ipset集合失败"
 			return 1
 		}
-		ipset flush timecontrol_blacklist6 || {
-			init_firewall_failed "清空IPv6 ipset集合失败"
+
+		fw_mark ipset6 || {
+			ipset destroy timecontrol_blacklist6 2>/dev/null
+			init_firewall_failed "登记IPv6 ipset所有权失败"
 			return 1
 		}
 
-		iptables -C FORWARD -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null ||
-			iptables -I FORWARD -m set --match-set timecontrol_blacklist src -j DROP || {
-				init_firewall_failed "创建IPv4 FORWARD规则失败"
-				return 1
-			}
+		"$bin_iptables" -I FORWARD -m set --match-set timecontrol_blacklist src -j DROP || {
+			init_firewall_failed "创建IPv4 FORWARD规则失败"
+			return 1
+		}
 
-		ip6tables -C FORWARD -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null ||
-			ip6tables -I FORWARD -m set --match-set timecontrol_blacklist6 src -j DROP || {
-				init_firewall_failed "创建IPv6 FORWARD规则失败"
-				return 1
-			}
+		fw_mark rule4_forward || {
+			"$bin_iptables" -D FORWARD -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null
+			init_firewall_failed "登记IPv4 FORWARD规则所有权失败"
+			return 1
+		}
+
+		"$bin_ip6tables" -I FORWARD -m set --match-set timecontrol_blacklist6 src -j DROP || {
+			init_firewall_failed "创建IPv6 FORWARD规则失败"
+			return 1
+		}
+
+		fw_mark rule6_forward || {
+			"$bin_ip6tables" -D FORWARD -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null
+			init_firewall_failed "登记IPv6 FORWARD规则所有权失败"
+			return 1
+		}
 
 		if [ "$StrongCHAIN" -eq 1 ]; then
-			iptables -C INPUT -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null ||
-				iptables -I INPUT -m set --match-set timecontrol_blacklist src -j DROP || {
-					init_firewall_failed "创建IPv4 INPUT规则失败"
-					return 1
-				}
+			"$bin_iptables" -I INPUT -m set --match-set timecontrol_blacklist src -j DROP || {
+				init_firewall_failed "创建IPv4 INPUT规则失败"
+				return 1
+			}
 
-			ip6tables -C INPUT -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null ||
-				ip6tables -I INPUT -m set --match-set timecontrol_blacklist6 src -j DROP || {
-					init_firewall_failed "创建IPv6 INPUT规则失败"
-					return 1
-				}
+			fw_mark rule4_input || {
+				"$bin_iptables" -D INPUT -m set --match-set timecontrol_blacklist src -j DROP 2>/dev/null
+				init_firewall_failed "登记IPv4 INPUT规则所有权失败"
+				return 1
+			}
+
+			"$bin_ip6tables" -I INPUT -m set --match-set timecontrol_blacklist6 src -j DROP || {
+				init_firewall_failed "创建IPv6 INPUT规则失败"
+				return 1
+			}
+
+			fw_mark rule6_input || {
+				"$bin_ip6tables" -D INPUT -m set --match-set timecontrol_blacklist6 src -j DROP 2>/dev/null
+				init_firewall_failed "登记IPv6 INPUT规则所有权失败"
+				return 1
+			}
 		fi
 
 		info "iptables初始化完成"
@@ -420,40 +575,6 @@ init_firewall() {
 	fi
 
 	return 1
-}
-
-remove_iptables_rule() {
-	local tool="$1"
-	local chain_name="$2"
-	local set_name="$3"
-
-	while "$tool" -C "$chain_name" -m set --match-set "$set_name" src -j DROP 2>/dev/null; do
-		"$tool" -D "$chain_name" -m set --match-set "$set_name" src -j DROP || return 1
-	done
-
-	return 0
-}
-
-stop_firewall() {
-	if [ "$nftables_ver" -eq 1 ]; then
-		if nft list table inet timecontrol >/dev/null 2>&1; then
-			nft delete table inet timecontrol || return 1
-		fi
-	elif [ "$iptables_ver" -eq 1 ]; then
-		remove_iptables_rule "$bin_iptables" FORWARD timecontrol_blacklist || return 1
-		remove_iptables_rule "$bin_iptables" INPUT timecontrol_blacklist || return 1
-		remove_iptables_rule "$bin_ip6tables" FORWARD timecontrol_blacklist6 || return 1
-		remove_iptables_rule "$bin_ip6tables" INPUT timecontrol_blacklist6 || return 1
-
-		ipset destroy timecontrol_blacklist 2>/dev/null
-		ipset destroy timecontrol_blacklist6 2>/dev/null
-	else
-		return 1
-	fi
-
-	rm -f "$IDLIST"
-	info "防火墙规则已停止"
-	return 0
 }
 
 add_target() {
@@ -688,11 +809,6 @@ case "$crrun" in
 	start)
 		check_firewall_tool || exit 1
 		info "启动TimeControl防火墙"
-
-		stop_firewall || {
-			info "清理旧防火墙状态失败"
-			exit 1
-		}
 
 		init_firewall || {
 			info "防火墙初始化失败"
