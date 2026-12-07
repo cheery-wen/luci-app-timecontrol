@@ -14,6 +14,7 @@ LEGACY_DURATION_DB="/var/lib/timecontrol/duration.db"
 CONNECTION_LOG="/var/log/timecontrol-connections.log"
 TARGETS_FILE="/var/timecontrol.targets"
 ACTIVE_TARGETS_FILE="/var/run/timecontrol.active-targets"
+BOOT_ID_FILE="/var/run/timecontrol.boot_id"
 
 STOP_REQUESTED=0
 
@@ -54,6 +55,63 @@ init_dirs() {
 	[ -f "$CONNECTION_LOG" ] || : > "$CONNECTION_LOG" || return 1
 	[ -f "$TARGETS_FILE" ] || : > "$TARGETS_FILE" || return 1
 	[ -f "$ACTIVE_TARGETS_FILE" ] || : > "$ACTIVE_TARGETS_FILE" || return 1
+
+	return 0
+}
+
+# 根据 Linux boot_id 区分系统重启与同一启动周期内的守护进程重启。
+# 系统重启期间设备无法正常提供网络服务，不把关机时间计入允许上网时长。
+recover_active_sessions() {
+	local current_boot_id
+	local previous_boot_id
+	local now
+	local tmp_file="${DURATION_DB}.recovery"
+
+	current_boot_id="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)"
+	[ -n "$current_boot_id" ] || {
+		info "无法读取系统 boot_id，拒绝恢复计时状态"
+		return 1
+	}
+
+	previous_boot_id="$(cat "$BOOT_ID_FILE" 2>/dev/null)"
+
+	if [ "$previous_boot_id" != "$current_boot_id" ]; then
+		now="$(date +%s)"
+		is_uint "$now" || return 1
+
+		# 仅关闭上次启动周期遗留的活动记录，保留已累计秒数，不补计停机时间。
+		awk -F',' -v now="$now" '
+			BEGIN { OFS="," }
+			$5 == "connect" {
+				if ($1 == "" || $2 !~ /^[0-9]+$/ ||
+					$3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/) {
+					bad=1
+					next
+				}
+				$2=now
+				$5="disconnect"
+			}
+			{ print }
+			END { if (bad) exit 1 }
+		' "$DURATION_DB" > "$tmp_file" || {
+			rm -f "$tmp_file"
+			info "系统重启后恢复活动计时记录失败，保留原数据库"
+			return 1
+		}
+
+		mv "$tmp_file" "$DURATION_DB" || {
+			rm -f "$tmp_file"
+			return 1
+		}
+
+		info "检测到系统启动周期变化，已关闭遗留活动计时，不累计停机时间"
+	fi
+
+	printf '%s\n' "$current_boot_id" > "${BOOT_ID_FILE}.tmp" || return 1
+	mv "${BOOT_ID_FILE}.tmp" "$BOOT_ID_FILE" || {
+		rm -f "${BOOT_ID_FILE}.tmp"
+		return 1
+	}
 
 	return 0
 }
@@ -871,6 +929,11 @@ main_loop() {
 
 	init_dirs || {
 		info "数据目录初始化失败"
+		return 1
+	}
+
+	recover_active_sessions || {
+		info "活动计时恢复失败，控制器停止启动以保护计时数据"
 		return 1
 	}
 
