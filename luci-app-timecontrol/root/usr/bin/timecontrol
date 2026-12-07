@@ -482,7 +482,7 @@ case "$crrun" in
         ;;
 
     "stop")
-        check_firewall_tool
+        check_firewall_tool || exit 1
         info "停止时间控制"
         stop_firewall
         info "时间控制已停止"
@@ -511,12 +511,12 @@ case "$crrun" in
         ;;
 
     "status")
-        check_firewall_tool
+        check_firewall_tool || exit 1
         show_firewall_status
         ;;
 
     "diagnose")
-        check_firewall_tool
+        check_firewall_tool || exit 1
         diagnose
         ;;
 
@@ -557,7 +557,7 @@ case "$crrun" in
         echo "  diagnose        - 系统诊断"
         echo "  test            - 测试地址解析"
         echo "  flush           - 清理所有网络连接"
-        echo "  help            - 显示此帮助信息"
+        echo "  help            - 显示帮助信息"
         ;;
 
     *)
