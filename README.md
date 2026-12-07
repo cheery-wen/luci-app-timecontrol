@@ -1,4 +1,4 @@
-LuCI App TimeControl
+# LuCI App TimeControl
 
 OpenWrt 上网时间控制插件，用于管理指定网络设备的上网时间。
 
