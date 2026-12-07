@@ -41,8 +41,6 @@ is_uint() {
 	esac
 }
 
-# 判断数据库是否包含实际数据行。
-# 空文件、空行和以 # 开头的注释不算有效记录。
 database_has_records() {
 	local db_file="$1"
 
@@ -105,8 +103,6 @@ init_dirs() {
 	return 0
 }
 
-# 根据 Linux boot_id 区分系统重启与同一启动周期内的守护进程重启。
-# 系统重启期间设备无法正常提供网络服务，不把关机时间计入允许上网时长。
 recover_active_sessions() {
 	local current_boot_id
 	local previous_boot_id
@@ -178,8 +174,6 @@ get_enabled_devices() {
 		sort -n
 }
 
-# 统一目标格式：
-# IPv4 不变；MAC 统一小写；IPv6 去除前导零并压缩最长零段。
 normalize_target() {
 	local target="$1"
 
@@ -195,7 +189,6 @@ normalize_target() {
 			;;
 	esac
 
-	# MAC 地址只统一大小写，不按 IPv6 规则处理。
 	case "$target" in
 		[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f])
 			printf '%s\n' "$target"
@@ -203,10 +196,9 @@ normalize_target() {
 			;;
 	esac
 
-	# 以 POSIX awk 将 IPv6 转成唯一的压缩表示。
-	# 无法识别的输入保持原样，实际合法性仍由防火墙层校验。
 	printf '%s\n' "$target" | awk '
 	function parse_side(side, out, n, parts, i) {
+		out[0] = 0
 		if (side == "") return 0
 		n = split(side, parts, ":")
 		for (i = 1; i <= n; i++) {
@@ -283,7 +275,6 @@ normalize_target() {
 	}'
 }
 
-# 严格验证 HH:MM，小时 00-23，分钟 00-59。
 is_valid_time() {
 	local value="$1"
 	local hour
@@ -303,8 +294,6 @@ is_valid_time() {
 	return 0
 }
 
-# 返回 0 表示当前时间处于允许时段。
-# 开始时间包含，结束时间不包含。
 is_time_in_range() {
 	local start_time="$1"
 	local end_time="$2"
@@ -354,7 +343,6 @@ is_time_in_range() {
 	return 1
 }
 
-# 跨午夜时段的凌晨部分归属于前一天。
 get_effective_weekday() {
 	local start_time="$1"
 	local end_time="$2"
@@ -640,7 +628,7 @@ should_reset_duration() {
 			current_date="$(date +%G%V)"
 			;;
 		monthly)
-			last_date="$(date -d "@$last_reset" +%Y%m 2>/dev/null)" || return 2
+			last_date="$(date -d "@$last_reset" +%Y%m" 2>/dev/null)" || return 2
 			current_date="$(date +%Y%m)"
 			;;
 	esac
@@ -988,8 +976,6 @@ finalize_active_sessions() {
 	return "$failed"
 }
 
-# 清理已经不再启用的目标。
-# 候选目标来源包括上轮启用目标、上轮阻止目标和数据库中的活动计时目标。
 cleanup_removed_targets() {
 	local current_file="$1"
 	local candidates_file="/var/run/timecontrol.removed-candidates"
