@@ -4,21 +4,18 @@ OpenWrt 上网时间控制插件，用于管理指定网络设备的上网时间
 
 本仓库基于 "sirpdboy/luci-app-timecontrol" (https://github.com/sirpdboy/luci-app-timecontrol) 源码整理和维护，保留原作者版权信息，并针对当前源码进行了兼容性和稳定性方面的调整。
 
-当前源码版本： 3.2.4
-
-维护仓库： https://github.com/cheery-wen/luci-app-timecontrol
-
----
+- 当前源码版本：3.2.4
+- 软件包名称："luci-app-timecontrol"
+- 维护仓库：https://github.com/cheery-wen/luci-app-timecontrol
 
 功能介绍
 
 1. 设备上网控制
 
-- 支持通过 IPv4 地址控制设备。
-- 支持 IPv4 地址段和 CIDR 地址。
-- 支持通过 MAC 地址控制设备。
-- 支持 IPv6 地址及 CIDR 地址。
-- 支持添加、编辑和删除设备控制规则。
+- 支持 IPv4 地址、地址段及 CIDR 格式。
+- 支持 MAC 地址控制。
+- 支持 IPv6 地址及 CIDR 格式。
+- 支持添加、编辑、删除设备规则。
 - 支持单独启用或停用设备规则。
 
 2. 时间控制模式
@@ -27,36 +24,33 @@ OpenWrt 上网时间控制插件，用于管理指定网络设备的上网时间
 
 模式| 说明
 时间段控制| 在指定时间段内允许设备上网
-时长控制| 设备累计使用达到指定时长后限制上网
+时长控制| 累计使用达到指定时长后限制上网
 组合控制| 同时使用时间段和上网时长限制
 
-时长控制支持以下重置周期：
+时长重置周期：
 
 - 每日重置
 - 每周重置
 - 每月重置
-- 永不自动重置
+- 不自动重置
 
 3. 防火墙控制
 
-- 自动检测可用的防火墙后端。
 - 支持 nftables。
 - 保留 iptables / ipset 后端处理逻辑。
 - 支持普通控制（FORWARD）。
 - 支持强力控制（INPUT + FORWARD）。
-- 通过 conntrack 清理相关连接，帮助限制规则及时生效。
+- 通过 conntrack 清理相关连接。
 
-注意：强力控制可能同时阻止受控设备访问路由器本机服务，请谨慎使用。
+注意：强力控制可能同时限制设备访问路由器本机服务。
 
 4. 运行状态与日志
 
-- LuCI 页面显示后台服务运行状态。
+- 显示后台服务运行状态。
 - 显示服务进程 PID。
 - 提供独立日志页面。
-- 自动刷新日志内容。
+- 支持日志自动刷新。
 - 支持在 LuCI 页面清空日志。
-
----
 
 软件依赖
 
@@ -68,25 +62,15 @@ Makefile 中声明的依赖：
 - "bash"
 - "conntrack"
 
-软件包名称："luci-app-timecontrol"
-
-软件包版本："3.2.4"
-
 软件包架构："all"
 
----
-
 编译方法
-
-本仓库采用独立目录结构，真正的 OpenWrt 软件包位于：
-
-luci-app-timecontrol/
 
 方法一：集成到 OpenWrt 源码
 
 在 OpenWrt 源码根目录执行：
 
-git clone https://github.com/cheery-wen/luci-app-timecontrol.git luci-app-timecontrol-src
+git clone --depth 1 https://github.com/cheery-wen/luci-app-timecontrol.git luci-app-timecontrol-src
 
 mkdir -p package/luci-app-timecontrol
 
@@ -112,15 +96,17 @@ make package/luci-app-timecontrol/compile V=s
 
 仓库提供 GitHub Actions 自动构建工作流。
 
-进入仓库：
+操作步骤：
 
-Actions → Build Packages → Run workflow
+1. 进入 GitHub 仓库。
+2. 打开 "Actions"。
+3. 选择 "Build Packages"。
+4. 点击 "Run workflow"。
+5. 等待构建完成，在运行记录中下载构建产物。
 
-当前工作流配置了 OpenWrt 24.10 和 SNAPSHOT 构建目标，以及多个常见处理器架构。
+当前工作流配置了 OpenWrt 24.10 和 SNAPSHOT 构建目标，以及多个处理器架构。
 
-注意：工作流中的构建目标不代表已经完成 OpenWrt 25.12.6 的编译和运行验证。
-
----
+注意：当前工作流配置不代表已经完成 OpenWrt 25.12.6 的编译和运行验证。
 
 安装与使用
 
@@ -130,37 +116,31 @@ Actions → Build Packages → Run workflow
 
 服务 → Time Control
 
-基础页面用于配置设备和上网时间规则。
+- 基础页面：配置设备和上网时间规则。
+- 日志页面：查看运行记录及清空日志。
 
-日志页面用于查看运行记录及清空日志。
+后台服务由以下脚本管理：
 
-后台服务由 "/etc/init.d/timecontrol" 管理。
-
----
+/etc/init.d/timecontrol
 
 数据与运行机制
 
-- UCI 配置文件："/etc/config/timecontrol"
-- 运行日志："/var/log/timecontrol.log"
-- 时长统计目录："/var/lib/timecontrol/"
-- 设备阻止状态文件："/var/timecontrol.idlist"
+项目| 路径
+UCI 配置| "/etc/config/timecontrol"
+运行日志| "/var/log/timecontrol.log"
+时长统计目录| "/var/lib/timecontrol/"
+设备阻止状态文件| "/var/timecontrol.idlist"
 
 后台守护进程按周期检查设备规则，并根据配置更新防火墙状态。
 
-设备规则停用或不再需要控制时，后台会按规则清理对应的防火墙限制。
-
----
-
 注意事项
 
-1. 建议为需要控制的设备设置固定 DHCP 地址，避免 IP 地址变化影响规则匹配。
-2. 使用 MAC 地址控制时，注意手机、平板等设备可能启用了随机 MAC。
-3. 强力控制模式会限制设备访问路由器本机服务。
-4. 请确保系统已安装对应防火墙及连接跟踪依赖。
-5. 修改规则后，请观察日志确认后台服务和防火墙规则是否正常工作。
-6. 本仓库目前尚未完成 OpenWrt 25.12.6 实际编译及设备运行验证。
-
----
+1. 建议为受控设备设置固定 DHCP 地址。
+2. 使用 MAC 地址控制时，注意部分设备可能启用了随机 MAC。
+3. 强力控制模式可能影响设备访问路由器本机服务。
+4. 请确保系统安装了对应防火墙及连接跟踪依赖。
+5. 修改规则后，建议查看日志确认运行情况。
+6. 本仓库尚未完成 OpenWrt 25.12.6 实际编译及设备运行验证。
 
 源码来源与版权
 
@@ -170,7 +150,7 @@ https://github.com/sirpdboy/luci-app-timecontrol
 
 本仓库在原始项目基础上进行源码整理和修改。
 
-原作者版权声明予以保留。相关修改不代表原作者对本仓库的认可或背书。
+保留原作者版权声明。相关修改不代表原作者对本仓库的认可或背书。
 
 维护仓库
 
