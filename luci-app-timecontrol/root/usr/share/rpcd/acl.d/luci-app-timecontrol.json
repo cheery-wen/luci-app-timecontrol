@@ -1,22 +1,21 @@
-
 {
-   "luci-app-timecontrol": {
-	"description": "Grant UCI Internet time control for luci-app-timecontrol",
-	"read": {
-
-            "ubus": {
-
-                        "file": ["exec", "list", "stat", "read"],
-                        "uci": [ "*" ],
-                        "timecontrol": ["*"]
-            }
-	},
-	"write": {
-            "ubus": {
-                "timecontrol": ["*"],
-                "file": ["write"],
-                "uci": ["*"]
-      }
-    }
-  }
+"luci-app-timecontrol": {
+"description": "Grant access to LuCI app timecontrol",
+"read": {
+"uci": ["timecontrol"],
+"ubus": {
+"file": ["exec", "list", "stat", "read"],
+"uci": [""],
+"timecontrol": [""]
+}
+},
+"write": {
+"uci": ["timecontrol"],
+"ubus": {
+"timecontrol": [""],
+"file": ["write"],
+"uci": [""]
+}
+}
+}
 }
