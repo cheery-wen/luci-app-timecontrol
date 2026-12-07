@@ -12,6 +12,7 @@ DURATION_DIR="/var/lib/timecontrol"
 DURATION_DB="$DURATION_DIR/duration.db"
 CONNECTION_LOG="$DURATION_DIR/connections.log"
 TARGETS_FILE="/var/timecontrol.targets"
+ACTIVE_TARGETS_FILE="/var/run/timecontrol.active-targets"
 
 STOP_REQUESTED=0
 
@@ -31,12 +32,20 @@ info() {
 	logger -t timecontrol "$*" 2>/dev/null
 }
 
+is_uint() {
+	case "$1" in
+		''|*[!0-9]*) return 1 ;;
+		*) return 0 ;;
+	esac
+}
+
 init_dirs() {
-	mkdir -p "$DURATION_DIR" || return 1
+	mkdir -p "$DURATION_DIR" /var/run || return 1
 
 	[ -f "$DURATION_DB" ] || : > "$DURATION_DB" || return 1
 	[ -f "$CONNECTION_LOG" ] || : > "$CONNECTION_LOG" || return 1
 	[ -f "$TARGETS_FILE" ] || : > "$TARGETS_FILE" || return 1
+	[ -f "$ACTIVE_TARGETS_FILE" ] || : > "$ACTIVE_TARGETS_FILE" || return 1
 
 	return 0
 }
@@ -90,13 +99,10 @@ is_time_in_range() {
 	fi
 
 	if [ "$start_time" \< "$end_time" ]; then
-		[ "$current_time" \> "$start_time" ] ||
-			[ "$current_time" = "$start_time" ] || return 1
-
+		[ "$current_time" \< "$start_time" ] && return 1
 		[ "$current_time" \< "$end_time" ]
 	else
-		[ "$current_time" \> "$start_time" ] ||
-			[ "$current_time" = "$start_time" ] ||
+		[ "$current_time" \< "$start_time" ] ||
 			[ "$current_time" \< "$end_time" ]
 	fi
 }
@@ -123,11 +129,12 @@ is_weekday_in_range() {
 	local configured="$1"
 	local current="${2:-$(date +%u)}"
 	local day
+	local old_ifs
 
 	[ "$configured" = "0" ] && return 0
 
 	case "$configured" in
-		*[!0-9,]*) return 1 ;;
+		''|*[!0-9,]*|,*|*,|*,,*) return 1 ;;
 	esac
 
 	old_ifs="$IFS"
@@ -140,7 +147,9 @@ is_weekday_in_range() {
 			1|2|3|4|5|6|7)
 				[ "$day" = "$current" ] && return 0
 				;;
-			*) return 1 ;;
+			*)
+				return 1
+				;;
 		esac
 	done
 
@@ -192,7 +201,6 @@ record_connection_time() {
 	local last_action
 	local session_duration
 	local tmp_file="${DURATION_DB}.tmp"
-	local event
 
 	case "$action" in
 		connect|disconnect) ;;
@@ -210,12 +218,12 @@ record_connection_time() {
 		last_reset="$(printf '%s\n' "$entry" | cut -d',' -f4)"
 		last_action="$(printf '%s\n' "$entry" | cut -d',' -f5)"
 
-		case "$last_connect:$total_used:$last_reset" in
-			*[!0-9:]*|::*|*:)
-				info "计时记录格式错误，拒绝覆盖: $target"
-				return 1
-				;;
-		esac
+		if ! is_uint "$last_connect" ||
+			! is_uint "$total_used" ||
+			! is_uint "$last_reset"; then
+			info "计时记录数字字段错误，拒绝覆盖: $target"
+			return 1
+		fi
 
 		case "$last_action" in
 			connect|disconnect) ;;
@@ -236,6 +244,7 @@ record_connection_time() {
 	fi
 
 	timestamp="$(date +%s)"
+	is_uint "$timestamp" || return 1
 
 	if [ "$action" = "disconnect" ] &&
 		[ "$last_action" = "connect" ]; then
@@ -263,8 +272,10 @@ record_connection_time() {
 		return 1
 	}
 
-	event="$timestamp,$target,$action"
-	echo "$event" >> "$CONNECTION_LOG" || return 1
+	echo "$timestamp,$target,$action" >> "$CONNECTION_LOG" || {
+		info "连接日志写入失败: $target"
+		return 1
+	}
 
 	return 0
 }
@@ -274,6 +285,7 @@ get_connection_time() {
 	local entry
 	local last_connect
 	local total_used
+	local last_reset
 	local last_action
 	local current_time
 	local session_duration
@@ -287,16 +299,26 @@ get_connection_time() {
 
 	last_connect="$(printf '%s\n' "$entry" | cut -d',' -f2)"
 	total_used="$(printf '%s\n' "$entry" | cut -d',' -f3)"
+	last_reset="$(printf '%s\n' "$entry" | cut -d',' -f4)"
 	last_action="$(printf '%s\n' "$entry" | cut -d',' -f5)"
 
-	case "$last_connect:$total_used" in
-		*[!0-9:]*|::*|*:)
-			info "计时数据异常，拒绝按零时长处理: $target"
+	if ! is_uint "$last_connect" ||
+		! is_uint "$total_used" ||
+		! is_uint "$last_reset"; then
+		info "计时数据数字字段异常，拒绝按零时长处理: $target"
+		return 1
+	fi
+
+	case "$last_action" in
+		connect|disconnect) ;;
+		*)
+			info "计时数据状态字段异常: $target"
 			return 1
 			;;
 	esac
 
 	current_time="$(date +%s)"
+	is_uint "$current_time" || return 1
 
 	if [ "$last_action" = "connect" ]; then
 		session_duration=$((current_time - last_connect))
@@ -317,7 +339,7 @@ should_reset_duration() {
 	case "$reset_cycle" in
 		daily|weekly|monthly) ;;
 		never) return 1 ;;
-		*) return 1 ;;
+		*) return 2 ;;
 	esac
 
 	last_reset="$(awk -F',' -v target="$target" \
@@ -328,12 +350,10 @@ should_reset_duration() {
 		return 0
 	fi
 
-	case "$last_reset" in
-		*[!0-9]*)
-			info "重置时间记录异常: $target"
-			return 2
-			;;
-	esac
+	if ! is_uint "$last_reset"; then
+		info "重置时间记录异常: $target"
+		return 2
+	fi
 
 	case "$reset_cycle" in
 		daily)
@@ -361,6 +381,8 @@ reset_duration_counter() {
 	local tmp_file="${DURATION_DB}.tmp"
 
 	now="$(date +%s)"
+	is_uint "$now" || return 1
+
 	entry="$(get_db_entry "$target")" || return 1
 
 	last_action="disconnect"
@@ -368,9 +390,11 @@ reset_duration_counter() {
 	if [ -n "$entry" ]; then
 		last_action="$(printf '%s\n' "$entry" | cut -d',' -f5)"
 
-		# 先结算仍在允许状态的活动会话，避免重置时丢失时间。
 		if [ "$last_action" = "connect" ]; then
 			record_connection_time "$target" disconnect || return 1
+		elif [ "$last_action" != "disconnect" ]; then
+			info "重置时发现无效计时状态: $target"
+			return 1
 		fi
 	fi
 
@@ -395,8 +419,6 @@ reset_duration_counter() {
 	return 0
 }
 
-# 检查某条规则是否提供允许条件。
-# 返回 0 表示该规则允许，返回 1 表示该规则不允许。
 check_one_rule() {
 	local id="$1"
 	local target="$2"
@@ -463,8 +485,6 @@ check_one_rule() {
 	[ "$used_minutes" -lt "$duration" ]
 }
 
-# 对同一目标检查所有时长规则的配置是否一致。
-# 多条时长规则共用同一份累计时间。
 check_duration_policy() {
 	local target="$1"
 	local ids="$2"
@@ -552,12 +572,11 @@ check_duration_policy() {
 	return 0
 }
 
-# 同一目标多条规则采用 OR 合并：
-# 任意一条规则允许，就允许该目标上网。
 check_target_control() {
 	local target="$1"
 	local ids="$2"
 	local id
+	local mode
 	local policy_ok=0
 
 	check_duration_policy "$target" "$ids"
@@ -596,12 +615,20 @@ target_is_blocked() {
 add_blocked_target() {
 	local target="$1"
 	local tmp_file="${TARGETS_FILE}.tmp"
+	local grep_status
 
 	target_is_blocked "$target" && return 0
 
-	grep -Fvx "$target" "$TARGETS_FILE" > "$tmp_file" 2>/dev/null || {
-		[ -f "$TARGETS_FILE" ] || : > "$tmp_file"
-	}
+	if grep -Fvx "$target" "$TARGETS_FILE" > "$tmp_file" 2>/dev/null; then
+		:
+	else
+		grep_status=$?
+		if [ "$grep_status" -ne 1 ]; then
+			rm -f "$tmp_file"
+			info "读取阻止状态文件失败"
+			return 1
+		fi
+	fi
 
 	echo "$target" >> "$tmp_file" || {
 		rm -f "$tmp_file"
@@ -614,15 +641,20 @@ add_blocked_target() {
 remove_blocked_target() {
 	local target="$1"
 	local tmp_file="${TARGETS_FILE}.tmp"
+	local grep_status
 
 	[ -f "$TARGETS_FILE" ] || return 0
 
-	grep -Fvx "$target" "$TARGETS_FILE" > "$tmp_file" || {
-		[ "$?" -eq 1 ] || {
+	if grep -Fvx "$target" "$TARGETS_FILE" > "$tmp_file" 2>/dev/null; then
+		:
+	else
+		grep_status=$?
+		if [ "$grep_status" -ne 1 ]; then
 			rm -f "$tmp_file"
+			info "读取阻止状态文件失败"
 			return 1
-		}
-	}
+		fi
+	fi
 
 	mv "$tmp_file" "$TARGETS_FILE"
 }
@@ -681,6 +713,56 @@ finalize_active_sessions() {
 	return "$failed"
 }
 
+# 清理已经不再启用的目标。
+# 候选目标来源包括上轮启用目标、上轮阻止目标和数据库中的活动计时目标。
+cleanup_removed_targets() {
+	local current_file="$1"
+	local candidates_file="/var/run/timecontrol.removed-candidates"
+	local target
+	local failed=0
+
+	{
+		cat "$ACTIVE_TARGETS_FILE" 2>/dev/null
+		cat "$TARGETS_FILE" 2>/dev/null
+		awk -F',' '$5 == "connect" { print $1 }' "$DURATION_DB" 2>/dev/null
+	} | sort -u > "$candidates_file" || {
+		rm -f "$candidates_file"
+		return 1
+	}
+
+	while IFS= read -r target; do
+		[ -n "$target" ] || continue
+
+		if grep -Fqx "$target" "$current_file" 2>/dev/null; then
+			continue
+		fi
+
+		if target_is_blocked "$target"; then
+			if timecontrol del-target "$target"; then
+				remove_blocked_target "$target" || failed=1
+			else
+				info "清理已删除目标的防火墙规则失败: $target"
+				failed=1
+				continue
+			fi
+		fi
+
+		record_connection_time "$target" disconnect || {
+			info "清理已删除目标的计时记录失败: $target"
+			failed=1
+		}
+	done < "$candidates_file"
+
+	rm -f "$candidates_file"
+
+	[ "$failed" -eq 0 ] || return 1
+
+	cp "$current_file" "${ACTIVE_TARGETS_FILE}.tmp" || return 1
+	mv "${ACTIVE_TARGETS_FILE}.tmp" "$ACTIVE_TARGETS_FILE" || return 1
+
+	return 0
+}
+
 sleep_with_stop_check() {
 	local remaining="${1:-60}"
 
@@ -709,9 +791,7 @@ main_loop() {
 	while [ "$STOP_REQUESTED" -eq 0 ]; do
 		enabled_devices="$(get_enabled_devices)"
 
-		if [ "$STOP_REQUESTED" -ne 0 ]; then
-			break
-		fi
+		[ "$STOP_REQUESTED" -ne 0 ] && break
 
 		: > "$targets_file" || return 1
 
@@ -725,7 +805,14 @@ main_loop() {
 			printf '%s\n' "$normalized" >> "$targets_file"
 		done
 
-		sort -u "$targets_file" -o "$targets_file"
+		sort -u "$targets_file" -o "$targets_file" || return 1
+
+		# 先清理已经删除或禁用的目标。
+		cleanup_removed_targets "$targets_file" || {
+			info "清理已失效目标失败，本轮暂不更新规则"
+			sleep_with_stop_check 60
+			continue
+		}
 
 		if [ ! -s "$targets_file" ]; then
 			if [ "$firewall_active" -eq 1 ]; then
@@ -738,6 +825,7 @@ main_loop() {
 				if timecontrol stop; then
 					firewall_active=0
 					: > "$TARGETS_FILE"
+					: > "$ACTIVE_TARGETS_FILE"
 					info "没有启用设备，已停止防火墙控制"
 				else
 					info "停止防火墙失败"
@@ -754,7 +842,15 @@ main_loop() {
 				sleep_with_stop_check 60
 				continue
 			}
+
 			firewall_active=1
+
+			# start 会重建防火墙集合，旧缓存不能代表新集合状态。
+			: > "$TARGETS_FILE" || {
+				info "清空旧阻止状态缓存失败"
+				sleep_with_stop_check 60
+				continue
+			}
 		fi
 
 		while IFS= read -r target; do
