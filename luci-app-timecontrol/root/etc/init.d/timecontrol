@@ -21,7 +21,15 @@ start_instance() {
 }
 
 _timecontrol_start() {
-	if [ "$(grep -c "option enable .1." /etc/config/$NAME 2>/dev/null)" -gt 0 ]; then
+	local config
+
+	config="$(uci -q show "$NAME" 2>/dev/null)" || {
+		logger -t timecontrol "读取时间控制配置失败，取消启动"
+		return 1
+	}
+
+	if printf '%s\n' "$config" |
+		grep -Eq "^${NAME}\\.@device\\[[0-9][0-9]*\\]\\.enable='1'$"; then
 		touch "$LOCK"
 
 		if ! timecontrol start; then
