@@ -283,7 +283,7 @@ return view.extend({
         o = s.option(form.Value, 'duration', _('Allowed Duration (minutes)'));
         o.placeholder = '60';
         o.default = '60';
-        o.datatype = 'min(1)';
+        o.datatype = 'and(uinteger,min(1))';
         o.depends({ 'time_mode': 'duration', '!contains': true });
         o.depends({ 'time_mode': 'combined', '!contains': true });
         o.description = _('设备处于允许上网状态时累计时长，达到设定时长后禁止上网');
