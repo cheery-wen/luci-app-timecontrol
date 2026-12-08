@@ -169,8 +169,13 @@ config_t_get() {
 }
 
 get_enabled_devices() {
-	uci show "$NAME" 2>/dev/null |
-		sed -n "s/^${NAME}\.@device\[\([0-9][0-9]*\)\]\.enable='1'$/\1/p" |
+	local config
+
+	# uci show 失败时不能把错误当成“没有启用的设备”。
+	config="$(uci show "$NAME" 2>/dev/null)" || return 1
+
+	printf '%s\n' "$config" |
+		sed -n "s/^${NAME}\\.@device\\[\\([0-9][0-9]*\\)\\]\\.enable='1'$/\\1/p" |
 		sort -n
 }
 
@@ -628,7 +633,7 @@ should_reset_duration() {
 			current_date="$(date +%G%V)"
 			;;
 		monthly)
-			last_date="$(date -d "@$last_reset" +%Y%m" 2>/dev/null)" || return 2
+			last_date="$(date -d "@$last_reset" +%Y%m 2>/dev/null)" || return 2
 			current_date="$(date +%Y%m)"
 			;;
 	esac
@@ -1055,7 +1060,11 @@ main_loop() {
 	}
 
 	while [ "$STOP_REQUESTED" -eq 0 ]; do
-		enabled_devices="$(get_enabled_devices)"
+		enabled_devices="$(get_enabled_devices)" || {
+			info "读取启用设备配置失败，保留当前防火墙规则，本轮不更新"
+			sleep_with_stop_check 60
+			continue
+		}
 
 		[ "$STOP_REQUESTED" -ne 0 ] && break
 
