@@ -1045,6 +1045,7 @@ main_loop() {
 	local normalized
 	local id
 	local allowed
+	local config_error
 	local firewall_active=1
 
 	info "TimeControl控制器启动"
@@ -1070,15 +1071,30 @@ main_loop() {
 
 		: > "$targets_file" || return 1
 
+		config_error=0
+
 		for id in $enabled_devices; do
 			target="$(config_t_get device mac "$id")"
-			[ -n "$target" ] || continue
+			if [ -z "$target" ]; then
+				info "启用设备 $id 未能读取有效目标地址，保留当前防火墙规则"
+				config_error=1
+				break
+			fi
 
 			normalized="$(normalize_target "$target")"
-			[ -n "$normalized" ] || continue
+			if [ -z "$normalized" ]; then
+				info "启用设备 $id 的目标地址无效，保留当前防火墙规则"
+				config_error=1
+				break
+			fi
 
-			printf '%s\n' "$normalized" >> "$targets_file"
+			printf '%s\n' "$normalized" >> "$targets_file" || return 1
 		done
+
+		if [ "$config_error" -ne 0 ]; then
+			sleep_with_stop_check 60
+			continue
+		fi
 
 		sort -u "$targets_file" -o "$targets_file" || return 1
 
