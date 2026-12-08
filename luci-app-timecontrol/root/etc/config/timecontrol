@@ -1,10 +1,9 @@
-
 config timecontrol
 	option enabled '0'
 	option control_mode 'blacklist'
 	option list_type 'blacklist'
-	option chain 'input'
-	
+	option chain 'forward'
+
 config device
 	option timestart '00:00'
 	option week '0'
