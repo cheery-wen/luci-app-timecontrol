@@ -305,7 +305,7 @@ return view.extend({
         o.depends({ 'time_mode': 'combined', '!contains': true });
         o.description = _('在允许的时间段内限制上网时长');
 
-        o = s.option(form.Value, 'week', _('Week Day (1~7)'));
+        o = s.option(form.ListValue, 'week', _('Week Day (1~7)'));
         o.value('0', _('Everyday'));
         o.value('1', _('Monday'));
         o.value('2', _('Tuesday'));
