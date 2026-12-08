@@ -66,36 +66,16 @@ return view.extend({
         var lastScrollTop = 0;
         var isScrolledToTop = true;
 
-        function parseLogTimestamp(logLine) {
-            var timestampMatch = logLine.match(
-                /^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]/
-            );
-
-            if (timestampMatch) {
-                return new Date(timestampMatch[1]).getTime();
-            }
-
-            return Date.now();
-        }
-
         function reverseLogLines(logContent) {
             if (!logContent || logContent.trim() === '') {
                 return logContent;
             }
 
-            var lines = logContent.split('\n');
-
-            lines = lines.filter(function(line) {
+            var lines = logContent.split('\n').filter(function(line) {
                 return line.trim() !== '';
             });
 
-            lines.sort(function(a, b) {
-                var timeA = parseLogTimestamp(a);
-                var timeB = parseLogTimestamp(b);
-                return timeB - timeA;
-            });
-
-            return lines.join('\n');
+            return lines.reverse().join('\n');
         }
 
         function formatLogLines(logContent, isNewContent) {
