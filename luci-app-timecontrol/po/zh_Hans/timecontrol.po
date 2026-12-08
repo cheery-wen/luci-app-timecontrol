@@ -1,7 +1,7 @@
-
 msgid ""
 msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_Hans\n"
 
 msgid "Control"
 msgstr "管控"
@@ -13,10 +13,10 @@ msgid "Internet Time Control"
 msgstr "上网时间控制"
 
 msgid "Users can limit their internet usage time through MAC and IP, with available IP ranges such as 192.168.110.00 to 192.168.10.200"
-msgstr "用户可以通过MAC和IP限制其上网时间，可用IP范围如192.168.110.00至192.168.10.200"
+msgstr "用户可以通过 MAC 和 IP 限制设备上网时间，也可以设置 IP 地址范围。"
 
 msgid "Suggested feedback:"
-msgstr "问题反馈:"
+msgstr "问题反馈："
 
 msgid "Checking service status..."
 msgstr "正在检查服务状态..."
@@ -37,7 +37,7 @@ msgid "Control Mode"
 msgstr "控制模式"
 
 msgid "blacklist: Block the networking of the target address, whitelist: Only allow networking for the target address and block all other addresses."
-msgstr "黑名单：阻断目标地址的上网；白名单：仅允许目标地址上网，阻断其他所有地址。"
+msgstr "黑名单：阻断目标地址上网；白名单：仅允许目标地址上网，阻断其他所有地址。"
 
 msgid "Blacklist"
 msgstr "黑名单"
@@ -49,13 +49,13 @@ msgid "Control Intensity"
 msgstr "控制强度"
 
 msgid "Pay attention to strong control: machines under control will not be able to connect to the software router backend!"
-msgstr "注意强控制：被控制的机器将无法连接软件路由器后台！"
+msgstr "注意强控制：被控制的设备将无法连接软件路由器后台！"
 
 msgid "Ordinary forward control"
-msgstr "普通管制"
+msgstr "普通转发控制"
 
 msgid "Strong input control"
-msgstr "强力管制"
+msgstr "强输入控制"
 
 msgid "Device Rules"
 msgstr "设备规则"
@@ -70,7 +70,7 @@ msgid "Enabled"
 msgstr "启用"
 
 msgid "IP/MAC Address"
-msgstr "IP/MAC地址"
+msgstr "IP/MAC 地址"
 
 msgid "192.168.10.100 or 00:11:22:33:44:55"
 msgstr "192.168.10.100 或 00:11:22:33:44:55"
@@ -122,3 +122,99 @@ msgstr "休息日"
 
 msgid "© github "
 msgstr "© 作者 "
+
+msgid "黑名单模式时间控制方式:"
+msgstr "黑名单模式时间控制方式："
+
+msgid "1. 时间段控制: 指定的机器在设定时间段内可以上网，其他时间不能上网"
+msgstr "1. 时间段控制：设备仅在设定时间段内允许上网。"
+
+msgid "2. 允许上网时长: 设备处于允许上网状态时累计指定时长，达到后禁止上网"
+msgstr "2. 允许上网时长：设备处于允许上网状态时累计时长，达到设定额度后禁止上网。"
+
+msgid "3. 组合控制: 在时间段内+时长限制（在允许的时间段内限制上网时长）"
+msgstr "3. 组合控制：同时启用时间段和上网时长限制。"
+
+msgid " "
+msgstr " "
+
+msgid "Time Control Mode"
+msgstr "时间控制模式"
+
+msgid "Time Period Control (allow in period)"
+msgstr "时间段控制（指定时段允许上网）"
+
+msgid "Allow Duration Control (allow limited time)"
+msgstr "允许上网时长控制"
+
+msgid "Combined Control (allow in period + limit duration)"
+msgstr "组合控制（时间段内限制上网时长）"
+
+msgid "Allow Start Time"
+msgstr "允许上网开始时间"
+
+msgid "Allow End Time"
+msgstr "允许上网结束时间"
+
+msgid "Allowed Duration (minutes)"
+msgstr "允许上网时长（分钟）"
+
+msgid "设备处于允许上网状态时累计时长，达到设定时长后禁止上网"
+msgstr "设备处于允许上网状态时累计时长，达到设定时长后禁止上网。"
+
+msgid "Reset Cycle"
+msgstr "时长重置周期"
+
+msgid "Daily Reset"
+msgstr "每天重置"
+
+msgid "Weekly Reset"
+msgstr "每周重置"
+
+msgid "Monthly Reset"
+msgstr "每月重置"
+
+msgid "Never Reset (until manual reset)"
+msgstr "永不自动重置（直到手动重置）"
+
+msgid "时长重置周期"
+msgstr "时长重置周期"
+
+msgid "Enable Duration Limit in Period"
+msgstr "在允许时段内启用时长限制"
+
+msgid "在允许的时间段内限制上网时长"
+msgstr "在允许的时间段内限制上网时长。"
+
+msgid "允许上网的星期"
+msgstr "允许上网的星期"
+
+msgid "Loading..."
+msgstr "正在加载..."
+
+msgid "Collecting data ..."
+msgstr "正在收集数据..."
+
+msgid "Log is clean."
+msgstr "暂无日志记录。"
+
+msgid "Clearing..."
+msgstr "正在清空..."
+
+msgid "Clear Logs"
+msgstr "清空日志"
+
+msgid "Logs cleared successfully!"
+msgstr "日志已成功清空！"
+
+msgid "Failed to clear log."
+msgstr "清空日志失败。"
+
+msgid "Log file does not exist."
+msgstr "日志文件不存在。"
+
+msgid "Unknown error: %s"
+msgstr "未知错误：%s"
+
+msgid "Refresh every 5 seconds."
+msgstr "每 5 秒刷新一次。"
