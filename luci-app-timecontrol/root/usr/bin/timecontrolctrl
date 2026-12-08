@@ -985,14 +985,34 @@ cleanup_removed_targets() {
 	local current_file="$1"
 	local candidates_file="/var/run/timecontrol.removed-candidates"
 	local target
+	local grep_status
+	local blocked_status
 	local failed=0
 
-	{
-		cat "$ACTIVE_TARGETS_FILE" 2>/dev/null
-		cat "$TARGETS_FILE" 2>/dev/null
-		awk -F',' '$5 == "connect" { print $1 }' "$DURATION_DB" 2>/dev/null
-	} | sort -u > "$candidates_file" || {
+	: > "$candidates_file" || return 1
+
+	cat "$ACTIVE_TARGETS_FILE" >> "$candidates_file" 2>/dev/null || {
 		rm -f "$candidates_file"
+		info "读取活动目标缓存失败，取消失效目标清理"
+		return 1
+	}
+
+	cat "$TARGETS_FILE" >> "$candidates_file" 2>/dev/null || {
+		rm -f "$candidates_file"
+		info "读取阻止目标缓存失败，取消失效目标清理"
+		return 1
+	}
+
+	awk -F',' '$5 == "connect" { print $1 }' "$DURATION_DB" \
+		>> "$candidates_file" 2>/dev/null || {
+		rm -f "$candidates_file"
+		info "读取计时数据库失败，取消失效目标清理"
+		return 1
+	}
+
+	sort -u "$candidates_file" -o "$candidates_file" || {
+		rm -f "$candidates_file"
+		info "整理失效目标列表失败，取消清理"
 		return 1
 	}
 
@@ -1001,17 +1021,36 @@ cleanup_removed_targets() {
 
 		if grep -Fqx "$target" "$current_file" 2>/dev/null; then
 			continue
-		fi
-
-		if target_is_blocked "$target"; then
-			if timecontrol del-target "$target"; then
-				remove_blocked_target "$target" || failed=1
-			else
-				info "清理已删除目标的防火墙规则失败: $target"
+		else
+			grep_status=$?
+			if [ "$grep_status" -ne 1 ]; then
+				info "读取当前目标列表失败，暂不清理: $target"
 				failed=1
 				continue
 			fi
 		fi
+
+		target_is_blocked "$target"
+		blocked_status=$?
+
+		case "$blocked_status" in
+			0)
+				if timecontrol del-target "$target"; then
+					remove_blocked_target "$target" || failed=1
+				else
+					info "清理已删除目标的防火墙规则失败: $target"
+					failed=1
+					continue
+				fi
+				;;
+			1)
+				;;
+			*)
+				info "读取阻止目标状态失败，暂不清理: $target"
+				failed=1
+				continue
+				;;
+		esac
 
 		record_connection_time "$target" disconnect || {
 			info "清理已删除目标的计时记录失败: $target"
