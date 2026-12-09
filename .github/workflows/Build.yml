@@ -28,6 +28,9 @@ jobs:
           - openwrt-24.10
           - openwrt-25.12
           - SNAPSHOT
+        exclude:
+          - arch: riscv64_riscv64
+            sdk: openwrt-24.10
 
     steps:
       - uses: actions/checkout@v4
@@ -37,9 +40,9 @@ jobs:
       - name: Build packages
         uses: sirpdboy/gh-action-sdk@main
         env:
-          ARCH: ${{ matrix.arch }}-${{ matrix.sdk }}
+          ARCH: ${{ matrix.arch == 'riscv64_riscv64' && 'sifiveu-generic' || matrix.arch }}-${{ matrix.sdk }}
           FEEDNAME: packages_ci
-          FEED_DIR: ${{ github.workspace }}/luci-app-timecontrol
+          FEED_DIR: ${{ github.workspace }}
           PACKAGES: luci-app-timecontrol
           NO_REFRESH_CHECK: true
 
