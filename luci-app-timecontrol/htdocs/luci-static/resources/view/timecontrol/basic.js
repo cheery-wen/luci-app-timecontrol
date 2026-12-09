@@ -198,7 +198,7 @@ return view.extend({
             _('blacklist: Block the networking of the target address, whitelist: Only allow networking for the target address and block all other addresses.'));
         o.rmempty = false;
         o.value('blacklist', _('Blacklist'));
-        // o.value('whitelist', _('Whitelist'));
+        o.value('whitelist', _('Whitelist'));
         o.default = 'blacklist';
 
         o = s.option(cbiRichListValue, 'chain', _('Control Intensity'),
