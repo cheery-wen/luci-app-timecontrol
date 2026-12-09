@@ -203,14 +203,10 @@ return view.extend({
                     }
 
                     if (logContent !== lastLogContent) {
-                        var isNewContent =
-                            lastLogContent !== '' &&
-                            lastLogContent !== _('Log is clean.');
-
                         var reversedLog = reverseLogLines(logContent);
                         var formattedLog = formatLogLines(
                             reversedLog,
-                            isNewContent
+                            false
                         );
 
                         var prevScrollHeight = log_container.scrollHeight;
@@ -219,15 +215,17 @@ return view.extend({
                         dom.content(log_container, formattedLog);
                         lastLogContent = logContent;
 
-                        if (isScrolledToTop || isNewContent) {
+                        if (isScrolledToTop) {
                             log_container.scrollTop = 0;
                         } else {
                             var newScrollHeight = log_container.scrollHeight;
                             var heightDiff =
                                 newScrollHeight - prevScrollHeight;
 
-                            log_container.scrollTop =
-                                prevScrollTop + heightDiff;
+                            log_container.scrollTop = Math.max(
+                                0,
+                                prevScrollTop + heightDiff
+                            );
                         }
                     }
                 }).catch(function(err) {
