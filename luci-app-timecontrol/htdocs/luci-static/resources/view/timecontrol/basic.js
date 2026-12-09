@@ -1,4 +1,3 @@
-
 // SPDX-License-Identifier: Apache-2.0
 /*
  * Copyright (C) 2022-2026 sirpdboy <herboy2008@gmail.com>
