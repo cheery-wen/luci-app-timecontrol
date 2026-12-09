@@ -276,7 +276,7 @@ return view.extend({
                 })
             ]),
             E('div', {
-                'style': 'text-align: right; font-style: italic;'
+                'style': 'display: none; text-align: right; font-style: italic;'
             }, [
                 E('span', {}, [
                     _('© github '),
