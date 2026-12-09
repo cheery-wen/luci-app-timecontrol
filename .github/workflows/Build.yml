@@ -39,6 +39,7 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}-${{ matrix.sdk }}
           FEEDNAME: packages_ci
+          FEED_DIR: ${{ github.workspace }}/luci-app-timecontrol
           PACKAGES: luci-app-timecontrol
           NO_REFRESH_CHECK: true
 
