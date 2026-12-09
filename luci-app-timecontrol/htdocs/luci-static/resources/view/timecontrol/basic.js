@@ -213,6 +213,9 @@ return view.extend({
         s.anonymous = true;
         s.sortable = false;
 
+        // 紧凑显示设备列表，其余配置通过“更多”窗口编辑。
+        s.max_cols = 3;
+
         o = s.option(form.Value, 'comment', _('Comment'));
         o.optional = true;
         o.placeholder = _('Description');
