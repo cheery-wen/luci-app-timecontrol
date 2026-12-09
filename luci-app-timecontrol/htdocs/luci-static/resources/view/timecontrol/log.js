@@ -29,23 +29,32 @@ return view.extend({
             .log-container {
                 display: flex;
                 flex-direction: column;
-                max-height: 1200px;
+                width: 100%;
+                box-sizing: border-box;
+                min-height: 120px;
+                max-height: 70vh;
+                max-height: min(70vh, 900px);
                 overflow-y: auto;
+                overflow-x: hidden;
                 border-radius: 3px;
                 margin-top: 10px;
-                padding: 5px;
+                padding: 6px;
             }
             .log-line {
-                padding: 3px 0;
+                padding: 4px 2px;
                 font-family: monospace;
                 font-size: 12px;
-                line-height: 1.4;
+                line-height: 1.5;
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+                word-break: break-word;
+                box-sizing: border-box;
             }
             .log-line:last-child {
                 border-bottom: none;
             }
             .log-timestamp {
-                margin-right: 10px;
+                margin-right: 8px;
             }
             .log-clear-status {
                 margin-left: 10px;
