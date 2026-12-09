@@ -22,13 +22,24 @@ start_instance() {
 
 _timecontrol_start() {
 	local config
+	local list_type
 
 	config="$(uci -q show "$NAME" 2>/dev/null)" || {
 		logger -t timecontrol "读取时间控制配置失败，取消启动"
 		return 1
 	}
 
-	if printf '%s\n' "$config" |
+	list_type="$(uci -q get "$NAME.@timecontrol[0].list_type" 2>/dev/null)"
+	list_type="${list_type:-blacklist}"
+	case "$list_type" in
+		blacklist|whitelist) ;;
+		*)
+			logger -t timecontrol "未知控制模式，取消启动: $list_type"
+			return 1
+			;;
+	esac
+
+	if [ "$list_type" = "whitelist" ] || printf '%s\n' "$config" |
 		grep -Eq "^${NAME}\\.@device\\[[0-9][0-9]*\\]\\.enable='1'$"; then
 		touch "$LOCK"
 
