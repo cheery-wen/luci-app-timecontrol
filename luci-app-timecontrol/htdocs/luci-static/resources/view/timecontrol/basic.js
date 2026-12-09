@@ -1,3 +1,4 @@
+
 // SPDX-License-Identifier: Apache-2.0
 /*
  * Copyright (C) 2022-2026 sirpdboy <herboy2008@gmail.com>
@@ -138,8 +139,10 @@ return view.extend({
             _('黑名单模式时间控制方式:') + '<br/>' +
             _('1. 时间段控制: 指定的机器在设定时间段内可以上网，其他时间不能上网') + '<br/>' +
             _('2. 允许上网时长: 设备处于允许上网状态时累计指定时长，达到后禁止上网') + '<br/>' +
-            _('3. 组合控制: 在时间段内+时长限制（在允许的时间段内限制上网时长）') + '<br/>' +
-            _('Suggested feedback:') + ' <a href="https://github.com/cheery-wen/luci-app-timecontrol" target="_blank">GitHub @timecontrol</a>');
+            _('3. 组合控制: 在时间段内+时长限制（在允许的时间段内限制上网时长）') +
+            '<span style="display:none"><br/>' +
+            _('Suggested feedback:') + ' <a href="https://github.com/cheery-wen/luci-app-timecontrol" target="_blank">GitHub @timecontrol</a>' +
+            '</span>');
 
         s = m.section(form.TypedSection);
         s.anonymous = true;
