@@ -177,7 +177,7 @@ return view.extend({
 
             return E('div', { class: 'cbi-section', id: 'status_bar' }, [
                 statusView,
-                E('div', { 'style': 'text-align: right; font-style: italic;' }, [
+                E('div', { 'style': 'display: none; text-align: right; font-style: italic;' }, [
                     E('span', {}, [
                         _('© github '),
                         E('a', {
