@@ -37,12 +37,20 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Prepare package feed
+        run: |
+          mkdir -p "${RUNNER_TEMP}/packages-feed"
+          cp -a "${GITHUB_WORKSPACE}/luci-app-timecontrol" "${RUNNER_TEMP}/packages-feed/"
+          test -f "${RUNNER_TEMP}/packages-feed/luci-app-timecontrol/Makefile"
+          echo "Feed directory:"
+          find "${RUNNER_TEMP}/packages-feed" -maxdepth 2 -name Makefile -print
+
       - name: Build packages
         uses: sirpdboy/gh-action-sdk@main
         env:
           ARCH: ${{ matrix.arch == 'riscv64_riscv64' && 'sifiveu-generic' || matrix.arch }}-${{ matrix.sdk }}
           FEEDNAME: packages_ci
-          FEED_DIR: ${{ github.workspace }}
+          FEED_DIR: ${{ runner.temp }}/packages-feed
           PACKAGES: luci-app-timecontrol
           NO_REFRESH_CHECK: true
 
