@@ -1020,30 +1020,58 @@ update_target_status() {
 	local target="$1"
 	local should_allow="$2"
 
-	if [ "$should_allow" -eq 1 ]; then
-		if target_is_blocked "$target"; then
-			if ! timecontrol del-target "$target"; then
-				info "解除阻止失败: $target"
-				return 1
+	if [ "$list_type" = "whitelist" ]; then
+		if [ "$should_allow" -eq 1 ]; then
+			if ! target_is_blocked "$target"; then
+				if ! timecontrol add-target "$target"; then
+					info "添加白名单授权失败: $target"
+					return 1
+				fi
+
+				add_blocked_target "$target" || return 1
+				info "允许上网（白名单授权）: $target"
 			fi
 
-			remove_blocked_target "$target" || return 1
-			info "允许上网: $target"
-		fi
+			record_connection_time "$target" connect || return 1
+		else
+			if target_is_blocked "$target"; then
+				if ! timecontrol del-target "$target"; then
+					info "撤销白名单授权失败: $target"
+					return 1
+				fi
 
-		record_connection_time "$target" connect || return 1
+				remove_blocked_target "$target" || return 1
+				info "已撤销上网授权: $target"
+			fi
+
+			record_connection_time "$target" disconnect || return 1
+		fi
 	else
-		if ! target_is_blocked "$target"; then
-			if ! timecontrol add-target "$target"; then
-				info "阻止目标失败: $target"
-				return 1
+		if [ "$should_allow" -eq 1 ]; then
+			if target_is_blocked "$target"; then
+				if ! timecontrol del-target "$target"; then
+					info "解除阻止失败: $target"
+					return 1
+				fi
+
+				remove_blocked_target "$target" || return 1
+				info "允许上网: $target"
 			fi
 
-			add_blocked_target "$target" || return 1
-			info "阻止上网: $target"
-		fi
+			record_connection_time "$target" connect || return 1
+		else
+			if ! target_is_blocked "$target"; then
+				if ! timecontrol add-target "$target"; then
+					info "阻止目标失败: $target"
+					return 1
+				fi
 
-		record_connection_time "$target" disconnect || return 1
+				add_blocked_target "$target" || return 1
+				info "阻止上网: $target"
+			fi
+
+			record_connection_time "$target" disconnect || return 1
+		fi
 	fi
 
 	return 0
@@ -1176,7 +1204,16 @@ main_loop() {
 	local config_error
 	local firewall_active=1
 
-	info "TimeControl控制器启动"
+	list_type="$(config_t_get timecontrol list_type 0 blacklist)"
+	case "$list_type" in
+		blacklist|whitelist) ;;
+		*)
+			info "未知控制模式，控制器拒绝启动: $list_type"
+			return 1
+			;;
+	esac
+
+	info "TimeControl控制器启动，当前模式: $list_type"
 
 	init_dirs || {
 		info "数据目录初始化失败"
@@ -1231,6 +1268,17 @@ main_loop() {
 			sleep_with_stop_check 60
 			continue
 		}
+
+		if [ ! -s "$targets_file" ] && [ "$list_type" = "whitelist" ]; then
+			finalize_active_sessions || {
+				info "白名单为空，但活动计时结算失败"
+				sleep_with_stop_check 60
+				continue
+			}
+			# 空白名单保持防火墙和空集合运行，默认拒绝所有 LAN 客户端。
+			sleep_with_stop_check 60
+			continue
+		fi
 
 		if [ ! -s "$targets_file" ]; then
 			if [ "$firewall_active" -eq 1 ]; then
