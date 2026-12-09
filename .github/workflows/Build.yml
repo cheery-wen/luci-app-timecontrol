@@ -56,6 +56,7 @@ jobs:
           FEED_DIR: ${{ runner.temp }}/packages-feed
           PACKAGES: luci-app-timecontrol
           NO_REFRESH_CHECK: true
+          V: ${{ matrix.arch == 'riscv64_riscv64' && matrix.sdk == 'SNAPSHOT' && 's' || '' }}
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
