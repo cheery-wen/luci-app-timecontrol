@@ -218,3 +218,6 @@ msgstr "未知错误：%s"
 
 msgid "Refresh every 5 seconds."
 msgstr "每 5 秒刷新一次。"
+
+msgid "Log"
+msgstr "日志"
