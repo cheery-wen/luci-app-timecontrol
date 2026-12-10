@@ -6,4 +6,6 @@ LABEL "com.github.actions.name"="OpenWrt SDK"
 
 ADD entrypoint.sh /
 
+RUN chmod 755 /entrypoint.sh
+
 ENTRYPOINT ["/entrypoint.sh"]
