@@ -1187,10 +1187,17 @@ cleanup_removed_targets() {
 
 sleep_with_stop_check() {
 	local remaining="${1:-60}"
+	local guard_ticks=0
 
 	while [ "$remaining" -gt 0 ] && [ "$STOP_REQUESTED" -eq 0 ]; do
 		sleep 1
 		remaining=$((remaining - 1))
+		guard_ticks=$((guard_ticks + 1))
+
+		if [ "$list_type" = "whitelist" ] && [ "$guard_ticks" -ge 5 ]; then
+			timecontrol guard || info "白名单运行时安全检查失败，故障保护可能仍在阻断状态"
+			guard_ticks=0
+		fi
 	done
 }
 
@@ -1226,6 +1233,10 @@ main_loop() {
 	}
 
 	while [ "$STOP_REQUESTED" -eq 0 ]; do
+		if [ "$list_type" = "whitelist" ]; then
+			timecontrol guard || info "白名单运行时安全检查失败，故障保护可能仍在阻断状态"
+		fi
+
 		enabled_devices="$(get_enabled_devices)" || {
 			info "读取启用设备配置失败，保留当前防火墙规则，本轮不更新"
 			sleep_with_stop_check 60
@@ -1321,6 +1332,10 @@ main_loop() {
 		while IFS= read -r target; do
 			[ "$STOP_REQUESTED" -ne 0 ] && break
 			[ -n "$target" ] || continue
+
+			if [ "$list_type" = "whitelist" ]; then
+				timecontrol guard || info "白名单运行时安全检查失败，故障保护可能仍在阻断状态"
+			fi
 
 			allowed=0
 
