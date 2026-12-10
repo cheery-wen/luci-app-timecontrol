@@ -246,7 +246,7 @@ GitHub Actions 自动构建
 - "openwrt-25.12"
 - "SNAPSHOT"
 
-当前构建架构
+当前构建架构：
 
 - "aarch64_cortex-a53"
 - "aarch64_cortex-a72"
@@ -259,13 +259,13 @@ GitHub Actions 自动构建
 - "riscv64_riscv64"
 - "x86_64"
 
-构建排除项
+构建排除项：
 
 - "riscv64_riscv64" 不构建 "openwrt-24.10"
 - "riscv64_riscv64" 不构建 "SNAPSHOT"
 - RISC-V 64 位当前仅保留 "openwrt-25.12" 构建
 
-触发方式
+触发方式：
 
 - 在 GitHub Actions 页面手动运行工作流
 - 推送以 "v" 开头的 Git 标签触发构建
@@ -283,7 +283,7 @@ GitHub Actions 自动构建
 9. 保存并应用配置。
 10. 进入日志页面查看运行情况。
 
-首次使用建议
+首次使用建议：
 
 - 黑名单模式建议先选择普通转发控制，并使用测试设备验证规则效果。
 - 白名单模式建议先确认 LAN 网络接口识别正常。
