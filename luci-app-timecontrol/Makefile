@@ -8,8 +8,7 @@
 
 include $(TOPDIR)/rules.mk
 
-THEME_NAME:=timecontrol
-PKG_NAME:=luci-app-$(THEME_NAME)
+PKG_NAME:=luci-app-timecontrol
 
 PKG_LICENSE:=Apache-2.0
 
