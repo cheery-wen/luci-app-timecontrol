@@ -321,15 +321,45 @@ https://github.com/cheery-wen/luci-app-timecontrol
 
 本仓库由 cheery-wen 独立维护，新增功能、修改内容和后续维护工作归属于相应贡献者。文件中已有的原作者版权及 SPDX 许可证声明不会因本项目维护者变更而被删除或替换。
 
+
+## 版权、来源与维护说明
+
+本项目是基于原项目 `sirpdboy/luci-app-timecontrol` 修改和持续维护的衍生项目，并非与原项目完全无关的新创项目。
+
+**原始项目：**
+
+https://github.com/sirpdboy/luci-app-timecontrol
+
+**当前维护仓库：**
+
+https://github.com/cheery-wen/luci-app-timecontrol
+
+原项目作者及上游贡献者的版权声明予以保留。OpenWrt 原有版权声明也予以保留。
+
+本仓库由 cheery-wen 独立维护。新增功能、修改内容和后续维护工作归属于相应贡献者。文件中已有的原作者版权及 SPDX 许可证声明不会因本项目维护者变更而被删除或替换。
+
+**第三方构建组件：**
+
+仓库中的 `.github/actions/gh-action-sdk/` 是基于 OpenWrt 社区 `gh-action-sdk` 相关实现进行本地化修改的构建组件，并非全部由本项目原创。
+
+相关上游来源：
+
+- https://github.com/openwrt/gh-action-sdk
+- https://github.com/aparcar/gh-action-sdk
+
+本地修改主要用于适配本仓库的 GitHub Actions 构建流程。原有第三方作者信息及来源应予以保留。该构建组件的许可证应以其上游实际适用的授权条件为准。
+
 **许可证说明：**
 
 - 本仓库目前没有提供一个适用于整个项目的统一根目录 `LICENSE` 文件。
 - 不同源码文件可能具有各自的版权声明和许可证标识，应以对应文件中的声明为准。
 - 部分 JavaScript 文件保留了 `SPDX-License-Identifier: Apache-2.0` 声明，该声明仅按其适用文件理解。
 - 软件包 Makefile 中的许可证字段属于软件包元数据，不能单独据此认定整个仓库所有源码均适用同一许可证。
-- 在原项目各文件的许可证信息得到进一步确认前，不将整个仓库统一声明为 Apache-2.0 或其他单一许可证。
+- 原项目 Makefile 中存在 GPL v2 声明，但原仓库未提供其引用的根目录 `LICENSE` 文件，因此目前不能据此确认所有文件的完整许可证范围。
+- 在原项目及第三方组件的许可证信息得到进一步确认前，不将整个仓库统一声明为 Apache-2.0、GPL-2.0 或其他单一许可证。
 
-感谢原作者 sirpdboy 及 OpenWrt 社区的相关贡献。
+感谢原作者 sirpdboy、OpenWrt 社区及相关第三方项目贡献者。
+
 
 ## 问题反馈
 
