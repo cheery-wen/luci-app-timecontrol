@@ -4,7 +4,7 @@ OpenWrt 上网时间控制插件，用于通过 IP 地址或 MAC 地址管理网
 
 支持黑名单和白名单两种控制模式，以及时间段控制、允许上网时长控制和组合控制。可通过 LuCI 页面管理设备规则、查看服务运行状态和运行日志。
 
-本项目基于原项目 [sirpdboy/luci-app-timecontrol](https://github.com/sirpdboy/luci-app-timecontrol) 源码维护，保留原有目录结构、主要函数设计、运行逻辑和界面，在此基础上进行必要的 OpenWrt 兼容性修复、中文翻译补全及问题修正。
+本项目基于原项目 [sirpdboy/luci-app-timecontrol](https://github.com/sirpdboy/luci-app-timecontrol) 源码维护。
 
 ## 项目信息
 
@@ -286,17 +286,6 @@ make package/luci-app-timecontrol/compile V=s
 - 在 GitHub Actions 页面手动运行工作流
 - 推送以 `v` 开头的 Git 标签触发构建
 
-**构建产物**
-
-- 构建成功后上传 Actions Artifacts
-- 根据 SDK 和架构整理构建产物
-- 发布对应 SDK 和架构的软件包压缩包
-- Release 显示名称为 `TimeControl - OpenWrt LuCI Plugin`
-- 手动运行工作流时使用 `main` 作为 Release Tag
-- 推送版本标签时使用对应的版本标签作为 Release Tag
-
-具体可用的软件包格式和构建结果以对应工作流实际执行结果为准。
-
 ## 安装与使用
 
 1. 根据设备的 OpenWrt 版本和 CPU 架构选择对应的软件包。
@@ -316,20 +305,6 @@ make package/luci-app-timecontrol/compile V=s
 - 白名单模式建议先确认 LAN 网络接口识别正常。
 - 使用白名单模式前，请关闭 Software Flow Offloading 和 Hardware Flow Offloading。
 - 白名单模式下未授权设备默认不能通过路由器转发流量，建议先使用测试设备验证，避免影响正常网络使用。
-
-## 项目维护原则
-
-本项目以原项目源码为基础进行维护，遵循以下原则：
-
-- 保留原项目目录结构
-- 保留原有函数设计和主要运行逻辑
-- 以官方 OpenWrt 25.12 分支兼容性为重点
-- 只修复能够确认的兼容性问题和实际缺陷
-- 补全简体中文翻译
-- 不擅自改变原有功能和控制规则语义
-- 不进行没有必要的代码重构
-- 不随意改变计时、数据库及防火墙处理机制
-- 优先保证功能稳定性和不同设备的兼容性
 
 ## 版权与致谢
 
