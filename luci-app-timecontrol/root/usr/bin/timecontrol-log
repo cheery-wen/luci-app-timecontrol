@@ -1,5 +1,9 @@
 #!/bin/bash
 
+# Based on the original TimeControl project:
+# https://github.com/sirpdboy/luci-app-timecontrol
+# Modified by cheery-wen
+
 # 时间控制日志查看工具
 
 NAME=timecontrol
