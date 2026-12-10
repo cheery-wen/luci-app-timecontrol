@@ -80,7 +80,7 @@ jobs:
       - name: Upload to release
         uses: ncipollo/release-action@v1.21.0
         with:
-          name: ${{ github.ref_name }}
+          name: TimeControl - OpenWrt LuCI Plugin
           tag: ${{ github.ref_type == 'tag' && github.ref_name || 'main' }}
           commit: ${{ github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
