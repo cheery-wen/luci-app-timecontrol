@@ -19,9 +19,9 @@ show_realtime_log() {
     tail -f "$LOG_FILE" | while read -r line; do
         if echo "$line" | grep -q "STATUS-CHANGE\|TIME_EXCEEDED\|RESET"; then
             echo -e "\033[1;31m$line\033[0m"
-        elif echo "$line" | grep -q "ALLOW_ACCESS\|解除限制\|允许上网"; then
+        elif echo "$line" | grep -q "ALLOW_ACCESS\|解除限制\|允许上网\|已添加授权目标"; then
             echo -e "\033[1;32m$line\033[0m"
-        elif echo "$line" | grep -q "BLOCK_ACCESS\|添加限制\|阻止上网"; then
+        elif echo "$line" | grep -q "BLOCK_ACCESS\|添加限制\|阻止上网\|已撤销上网授权\|已移除授权目标"; then
             echo -e "\033[1;33m$line\033[0m"
         else
             echo "$line"
@@ -40,7 +40,7 @@ show_status_log() {
     fi
 
     local records
-    records=$(grep -E '允许上网:|阻止上网:' "$LOG_FILE" | tail -n 20)
+    records=$(grep -E '允许上网:|阻止上网:|允许上网（白名单授权）:|已撤销上网授权:|已添加授权目标:|已移除授权目标:' "$LOG_FILE" | tail -n 20)
 
     if [ -n "$records" ]; then
         echo "$records" | while IFS= read -r line; do
