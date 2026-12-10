@@ -319,23 +319,6 @@ https://github.com/cheery-wen/luci-app-timecontrol
 
 原项目作者及上游贡献者的版权声明予以保留。OpenWrt 原有版权声明也予以保留。
 
-本仓库由 cheery-wen 独立维护，新增功能、修改内容和后续维护工作归属于相应贡献者。文件中已有的原作者版权及 SPDX 许可证声明不会因本项目维护者变更而被删除或替换。
-
-
-## 版权、来源与维护说明
-
-本项目是基于原项目 `sirpdboy/luci-app-timecontrol` 修改和持续维护的衍生项目，并非与原项目完全无关的新创项目。
-
-**原始项目：**
-
-https://github.com/sirpdboy/luci-app-timecontrol
-
-**当前维护仓库：**
-
-https://github.com/cheery-wen/luci-app-timecontrol
-
-原项目作者及上游贡献者的版权声明予以保留。OpenWrt 原有版权声明也予以保留。
-
 本仓库由 cheery-wen 独立维护。新增功能、修改内容和后续维护工作归属于相应贡献者。文件中已有的原作者版权及 SPDX 许可证声明不会因本项目维护者变更而被删除或替换。
 
 **第三方构建组件：**
@@ -359,7 +342,6 @@ https://github.com/cheery-wen/luci-app-timecontrol
 - 在原项目及第三方组件的许可证信息得到进一步确认前，不将整个仓库统一声明为 Apache-2.0、GPL-2.0 或其他单一许可证。
 
 感谢原作者 sirpdboy、OpenWrt 社区及相关第三方项目贡献者。
-
 
 ## 问题反馈
 
