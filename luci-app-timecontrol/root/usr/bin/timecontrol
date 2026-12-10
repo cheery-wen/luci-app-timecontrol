@@ -24,6 +24,10 @@ nftables_ver=0
 iptables_ver=0
 StrongCHAIN=0
 LAN_IFACES=()
+LAN_IFACES_VALID=1
+WHITELIST_OFFLOAD=0
+SKIP_FLOWTABLE_RESTORE=0
+PREVIOUS_FLOWTABLE_MODIFIED=0
 
 config_t_get() {
 	local section="$1"
@@ -375,9 +379,24 @@ ipset_status() {
 	printf '%s\n' "$sets" | grep -Fqx -- "$set_name"
 }
 
+restore_fw4_firewall() {
+	[ -x /etc/init.d/firewall ] || {
+		info "无法找到 firewall 服务脚本，未能恢复原有 fw4 flow offload 状态"
+		return 1
+	}
+
+	/etc/init.d/firewall reload || {
+		info "重新加载 firewall 失败，fw4 flow offload 状态可能尚未恢复"
+		return 1
+	}
+	info "已重新加载 firewall，恢复其当前配置对应的 fw4 规则"
+	return 0
+}
+
 stop_firewall() {
 	local backend failed=0
 	local nft_tables status
+	local restore_flowtable=0
 	local rule4_forward=1 rule6_forward=1 rule4_input=1 rule6_input=1
 	local ipset4=1 ipset6=1
 
@@ -392,6 +411,7 @@ stop_firewall() {
 	}
 
 	backend="$(sed -n 's/^backend=//p' "$FW_STATE" | head -n 1)"
+	fw_has flowtable_modified && restore_flowtable=1
 
 	case "$backend" in
 		nft)
@@ -518,8 +538,12 @@ stop_firewall() {
 		return 1
 	}
 
-	rm -f "$FW_STATE" "${FW_STATE}.tmp" "$IDLIST"
+	rm -f "$FW_STATE" "${FW_STATE}.tmp" "$IDLIST" /var/run/timecontrol.guard.nft
 	info "本插件拥有的防火墙对象已清理"
+
+	if [ "$restore_flowtable" -eq 1 ] && [ "$SKIP_FLOWTABLE_RESTORE" -ne 1 ]; then
+		restore_fw4_firewall || return 1
+	fi
 	return 0
 }
 
@@ -532,21 +556,64 @@ init_firewall_failed() {
 
 	info "$message"
 	rollback_firewall_init || info "初始化失败回滚未能全部完成"
+	if [ "$PREVIOUS_FLOWTABLE_MODIFIED" -eq 1 ]; then
+		restore_fw4_firewall || info "旧版白名单曾移除 fw4 flowtable，防火墙规则恢复失败"
+		PREVIOUS_FLOWTABLE_MODIFIED=0
+	fi
 	return 1
 }
 
-whitelist_preflight() {
-	local offload offload_hw lan_output iface
+read_whitelist_lan_ifaces() {
+	local lan_output iface
 	local -A seen=()
+
+	LAN_IFACES=()
+	LAN_IFACES_VALID=1
+
+	command -v fw4 >/dev/null 2>&1 || {
+		LAN_IFACES_VALID=0
+		return 1
+	}
+
+	lan_output="$(fw4 -q zone lan 2>/dev/null)" || {
+		LAN_IFACES_VALID=0
+		return 1
+	}
+
+	while IFS= read -r iface; do
+		iface="$(printf '%s' "$iface" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+		[ -n "$iface" ] || continue
+		case "$iface" in
+			*[!a-zA-Z0-9_.:-]*)
+				LAN_IFACES_VALID=0
+				return 1
+				;;
+		esac
+		[ -n "${seen[$iface]}" ] && continue
+		ip link show dev "$iface" >/dev/null 2>&1 || {
+			LAN_IFACES_VALID=0
+			return 1
+		}
+		seen[$iface]=1
+		LAN_IFACES+=("$iface")
+	done <<< "$lan_output"
+
+	[ "${#LAN_IFACES[@]}" -gt 0 ] || {
+		LAN_IFACES_VALID=0
+		return 1
+	}
+	return 0
+}
+
+whitelist_preflight() {
+	local firewall_config offload offload_hw
 
 	[ "$list_type" = "whitelist" ] || return 0
 
-	offload="$(uci -q get 'firewall.@defaults[0].flow_offloading' 2>/dev/null)"
-	offload_hw="$(uci -q get 'firewall.@defaults[0].flow_offloading_hw' 2>/dev/null)"
-	if [ "$offload" = "1" ] || [ "$offload_hw" = "1" ]; then
-		info "白名单模式不支持启用软件或硬件 Flow Offloading，请先在防火墙设置中关闭"
+	[ "$nftables_ver" -eq 1 ] || {
+		info "白名单模式仅支持 nftables，当前防火墙后端不可用"
 		return 1
-	fi
+	}
 
 	if [ -e "$FW_STATE" ]; then
 		local old_backend
@@ -557,44 +624,160 @@ whitelist_preflight() {
 		fi
 	fi
 
-	[ "$nftables_ver" -eq 1 ] || {
-		info "白名单模式仅支持 nftables，当前防火墙后端不可用"
+	firewall_config="$(uci -q show firewall 2>/dev/null)" || {
+		info "读取防火墙配置失败，白名单启动拒绝继续"
 		return 1
 	}
+	offload="$(uci -q get 'firewall.@defaults[0].flow_offloading' 2>/dev/null)"
+	offload_hw="$(uci -q get 'firewall.@defaults[0].flow_offloading_hw' 2>/dev/null)"
+	WHITELIST_OFFLOAD=0
+	case "$offload:$offload_hw" in
+		1:*|*:1) WHITELIST_OFFLOAD=1 ;;
+		0:0|0:|:0|:) ;;
+		*)
+			info "Flow Offloading 配置无法确认，白名单将进入故障保护状态"
+			WHITELIST_OFFLOAD=1
+			;;
+	esac
 
-	command -v fw4 >/dev/null 2>&1 || {
-		info "无法找到 fw4，不能安全识别 LAN 接口"
+	if ! read_whitelist_lan_ifaces; then
+		if [ "$WHITELIST_OFFLOAD" -eq 1 ]; then
+			info "无法安全识别 LAN 接口，白名单将暂时阻断全部转发流量"
+			LAN_IFACES=()
+			LAN_IFACES_VALID=0
+			return 0
+		fi
+		info "读取 firewall4 LAN zone 接口失败或接口无效，拒绝启动白名单"
+		return 1
+	fi
+	return 0
+}
+
+# Flowtable 是 fw4 所有的对象。删除它会清除当前 flow offload 项，
+# 避免既有软件/硬件卸载连接绕过下面的 forward 故障保护链。
+whitelist_remove_flowtable() {
+	local flowtables forward_rules handles handle
+
+	flowtables="$("$bin_nft" list flowtables 2>/dev/null)" || return 2
+	if ! printf '%s\n' "$flowtables" | grep -Eq '^[[:space:]]*flowtable[[:space:]]+inet[[:space:]]+fw4[[:space:]]+ft([[:space:]]|$)'; then
+		return 0
+	fi
+
+	# nftables 不允许删除仍被 flow offload 规则引用的 flowtable，
+	# 因此先按动态 handle 移除引用，最后删除 flowtable 本身。
+	forward_rules="$("$bin_nft" -a list chain inet fw4 forward 2>/dev/null)" || return 2
+	handles="$(printf '%s\n' "$forward_rules" | awk '/flow offload @ft/ {
+		for (i = 1; i <= NF; i++)
+			if ($i == "handle") print $(i + 1)
+	}')"
+	if [ -n "$handles" ]; then
+		while IFS= read -r handle; do
+			case "$handle" in
+				''|*[!0-9]*) return 1 ;;
+			esac
+			"$bin_nft" delete rule inet fw4 forward handle "$handle" || return 1
+		done <<EOF_HANDLES
+$handles
+EOF_HANDLES
+	fi
+
+	"$bin_nft" delete flowtable inet fw4 ft || return 1
+	info "已移除 fw4 flow offload 规则和 flowtable，清理现有卸载连接"
+	return 0
+}
+
+whitelist_guard_refresh() {
+	local firewall_config offload offload_hw flowtables active=0
+	local tmp="/var/run/timecontrol.guard.nft"
+	local iface
+	local known=1
+	local guard_before
+	local was_blocked=0
+
+	[ -e "$FW_STATE" ] && fw_valid || return 1
+	[ "$(sed -n 's/^mode=//p' "$FW_STATE" | head -n 1)" = "whitelist" ] || return 0
+	[ "$nftables_ver" -eq 1 ] || return 1
+
+	guard_before="$("$bin_nft" list chain inet timecontrol guard 2>/dev/null)" || return 1
+	printf '%s\n' "$guard_before" | grep -Eq '(^|[[:space:]])drop([[:space:]]|$)' && was_blocked=1
+
+	firewall_config="$(uci -q show firewall 2>/dev/null)" || known=0
+	if [ "$known" -eq 1 ]; then
+		offload="$(uci -q get 'firewall.@defaults[0].flow_offloading' 2>/dev/null)"
+		offload_hw="$(uci -q get 'firewall.@defaults[0].flow_offloading_hw' 2>/dev/null)"
+		case "$offload:$offload_hw" in
+			1:*|*:1) active=1 ;;
+			0:0|0:|:0|:) ;;
+			*) known=0 ;;
+		esac
+	fi
+
+	if ! read_whitelist_lan_ifaces; then
+		known=0
+	fi
+
+	flowtables="$("$bin_nft" list flowtables 2>/dev/null)" || known=0
+	if [ "$known" -eq 1 ] && printf '%s\n' "$flowtables" |
+		grep -Eq '^[[:space:]]*flowtable[[:space:]]+inet[[:space:]]+fw4[[:space:]]+ft([[:space:]]|$)'; then
+		active=1
+	fi
+	[ "$known" -eq 1 ] || active=1
+
+	if [ "$active" -eq 1 ]; then
+		fw_mark flowtable_modified || {
+			info "登记 fw4 flowtable 临时修改状态失败"
+			return 1
+		}
+	fi
+
+	umask 077
+	{
+		if [ "$LAN_IFACES_VALID" -eq 1 ]; then
+			echo 'flush set inet timecontrol lan_ifaces'
+			for iface in "${LAN_IFACES[@]}"; do
+				echo "add element inet timecontrol lan_ifaces { \"$iface\" }"
+			done
+		fi
+		echo 'flush chain inet timecontrol guard'
+		if [ "$active" -eq 1 ]; then
+			if [ "$known" -eq 1 ] && [ "$LAN_IFACES_VALID" -eq 1 ]; then
+				echo 'add rule inet timecontrol guard iifname @lan_ifaces drop'
+			else
+				echo 'add rule inet timecontrol guard drop'
+			fi
+		fi
+	} > "$tmp" || return 1
+
+	"$bin_nft" -f "$tmp" || {
+		rm -f "$tmp"
+		# 更新接口集合失败时，尽可能退化为全转发阻断，绝不清空保护链。
+		printf '%s\n' 'flush chain inet timecontrol guard' 'add rule inet timecontrol guard drop' |
+			"$bin_nft" -f - || info "严重错误：无法安装白名单故障保护规则"
 		return 1
 	}
+	rm -f "$tmp"
 
-	lan_output="$(fw4 -q zone lan 2>/dev/null)" || {
-		info "读取 firewall4 LAN zone 接口失败，拒绝启动白名单"
-		return 1
-	}
-
-	LAN_IFACES=()
-	while IFS= read -r iface; do
-		iface="$(printf '%s' "$iface" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-		[ -n "$iface" ] || continue
-		case "$iface" in
-			*[!a-zA-Z0-9_.:-]*)
-				info "LAN 接口名称无效，拒绝启动白名单: $iface"
+	if [ "$active" -eq 1 ]; then
+		whitelist_remove_flowtable
+		case "$?" in
+			0) ;;
+			*)
+				info "无法确认或移除 fw4 flowtable，白名单保持阻断状态"
 				return 1
 				;;
 		esac
-		[ -n "${seen[$iface]}" ] && continue
-		ip link show dev "$iface" >/dev/null 2>&1 || {
-			info "LAN 接口不存在或不可查询，拒绝启动白名单: $iface"
-			return 1
-		}
-		seen[$iface]=1
-		LAN_IFACES+=("$iface")
-	done <<< "$lan_output"
-
-	[ "${#LAN_IFACES[@]}" -gt 0 ] || {
-		info "firewall4 LAN zone 未返回有效接口，拒绝启动白名单"
-		return 1
-	}
+		if [ "$was_blocked" -eq 0 ]; then
+			if [ "$known" -eq 1 ] && [ "$LAN_IFACES_VALID" -eq 1 ]; then
+				info "Flow Offloading 或 flowtable 活跃，已临时阻断 LAN 客户端转发"
+			else
+				info "防火墙/接口状态无法确认，已临时阻断全部转发流量"
+			fi
+		fi
+	else
+		if [ "$was_blocked" -eq 1 ]; then
+			info "Flow Offloading 已关闭且 fw4 flowtable 不存在，恢复白名单规则"
+		fi
+	fi
 	return 0
 }
 
@@ -604,8 +787,14 @@ init_firewall() {
 	# 白名单预检必须在清理旧规则之前完成，失败时保留现有防火墙状态。
 	whitelist_preflight || return 1
 
+	PREVIOUS_FLOWTABLE_MODIFIED=0
 	if [ -e "$FW_STATE" ]; then
-		stop_firewall || return 1
+		fw_has flowtable_modified && PREVIOUS_FLOWTABLE_MODIFIED=1
+		SKIP_FLOWTABLE_RESTORE=1
+		stop_firewall
+		local stop_status=$?
+		SKIP_FLOWTABLE_RESTORE=0
+		[ "$stop_status" -eq 0 ] || return 1
 	fi
 
 	if [ "$nftables_ver" -eq 1 ]; then
@@ -641,6 +830,11 @@ init_firewall() {
 		}
 
 		if [ "$list_type" = "whitelist" ]; then
+			"$bin_nft" add chain inet timecontrol guard '{ type filter hook forward priority -200; policy accept; }' || {
+				init_firewall_failed "创建白名单故障保护链失败"
+				return 1
+			}
+
 			"$bin_nft" add set inet timecontrol whitelist '{ type ipv4_addr; flags interval; }' || {
 				init_firewall_failed "创建IPv4白名单集合失败"
 				return 1
@@ -672,6 +866,11 @@ init_firewall() {
 			}
 			"$bin_nft" add rule inet timecontrol forward iifname @lan_ifaces ether saddr != @whitelist_mac ip6 saddr != @whitelist6 drop || {
 				init_firewall_failed "创建IPv6白名单限制规则失败"
+				return 1
+			}
+
+			whitelist_guard_refresh || {
+				info "白名单故障保护初始化失败，保持服务启动失败"
 				return 1
 			}
 		else
@@ -729,6 +928,10 @@ init_firewall() {
 
 		fi
 		info "nftables初始化完成"
+		if [ "$list_type" = "blacklist" ] && [ "$PREVIOUS_FLOWTABLE_MODIFIED" -eq 1 ]; then
+			restore_fw4_firewall || return 1
+			PREVIOUS_FLOWTABLE_MODIFIED=0
+		fi
 		return 0
 	fi
 
@@ -1187,6 +1390,14 @@ case "$crrun" in
 		exit $?
 		;;
 
+	guard)
+		[ -e "$FW_STATE" ] && fw_valid || exit 1
+		[ "$(sed -n 's/^mode=//p' "$FW_STATE" | head -n 1)" = "whitelist" ] || exit 0
+		check_firewall_tool || exit 1
+		whitelist_guard_refresh
+		exit $?
+		;;
+
 	status)
 		check_firewall_tool || exit 1
 		show_firewall_status
@@ -1237,6 +1448,7 @@ case "$crrun" in
 		echo "  timecontrol add-target ADDRESS"
 		echo "  timecontrol del-target ADDRESS"
 		echo "  timecontrol status"
+		echo "  timecontrol guard"
 		echo "  timecontrol diagnose"
 		echo "  timecontrol test"
 		echo "  timecontrol flush"
