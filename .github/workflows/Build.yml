@@ -38,7 +38,7 @@ jobs:
             sdk: SNAPSHOT
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -51,7 +51,7 @@ jobs:
           find "${RUNNER_TEMP}/packages-feed" -maxdepth 2 -name Makefile -print
 
       - name: Build packages
-        uses: sirpdboy/gh-action-sdk@main
+        uses: ./.github/actions/gh-action-sdk
         env:
           ARCH: ${{ matrix.arch == 'riscv64_riscv64' && 'sifiveu-generic' || matrix.arch }}-${{ matrix.sdk }}
           FEEDNAME: packages_ci
@@ -61,7 +61,7 @@ jobs:
           V: ${{ matrix.arch == 'riscv64_riscv64' && matrix.sdk == 'SNAPSHOT' && 's' || '' }}
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.arch }}-${{ matrix.sdk }}
           path: |
