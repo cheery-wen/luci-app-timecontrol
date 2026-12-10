@@ -12,7 +12,7 @@ LUCI_DEPENDS:=+luci-base +luci-mod-network +bc +nftables +bash +conntrack \
 LUCI_PKGARCH:=all
 
 PKG_VERSION:=26.12.10
-PKG_RELEASE:=20260322
+PKG_RELEASE:=20261210
 PKG_MAINTAINER:=sirpdboy <herboy2008@gmail.com>
 
 define Build/Compile
