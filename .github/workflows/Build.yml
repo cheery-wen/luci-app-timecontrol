@@ -34,6 +34,8 @@ jobs:
         exclude:
           - arch: riscv64_riscv64
             sdk: openwrt-24.10
+          - arch: riscv64_riscv64
+            sdk: SNAPSHOT
 
     steps:
       - uses: actions/checkout@v4
