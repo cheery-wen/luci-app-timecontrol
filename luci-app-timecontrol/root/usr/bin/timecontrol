@@ -270,53 +270,243 @@ check_firewall_tool() {
 	return 1
 }
 
+conntrack_delete_ip() {
+	local family="$1"
+	local dir="$2"
+	local addr="$3"
+	local out rc
+
+	if [ "$family" = "ipv6" ]; then
+		out="$("$bin_conntrack" -f ipv6 -D "$dir" "$addr" 2>&1)"
+		rc=$?
+	else
+		out="$("$bin_conntrack" -D "$dir" "$addr" 2>&1)"
+		rc=$?
+	fi
+
+	[ "$rc" -eq 0 ] && return 0
+	case "$out" in
+		*"0 flow entries"*|*"no match"*) return 0 ;;
+	esac
+
+	info "清理连接失败 ($family $dir $addr): ${out:-exit $rc}"
+	return 1
+}
+
+ipv4_in_cidr() {
+	local ip="$1"
+	local cidr="$2"
+	local net="${cidr%/*}"
+	local prefix="${cidr#*/}"
+	local ip_num net_num mask
+
+	valid_ipv4 "$ip" && valid_ipv4 "$net" || return 1
+	prefix=$((10#$prefix))
+	[ "$prefix" -ge 0 ] && [ "$prefix" -le 32 ] || return 1
+
+	if [ "$prefix" -eq 0 ]; then
+		return 0
+	fi
+
+	ip_num="$(ipv4_to_num "$ip")"
+	net_num="$(ipv4_to_num "$net")"
+	mask=$(( (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF ))
+	[ $(( ip_num & mask )) -eq $(( net_num & mask )) ]
+}
+
+ipv6_expand_bin() {
+	local ip="$1"
+	local left right part expanded="" i
+	local -a lparts=() rparts=() all=()
+
+	valid_ipv6_syntax "$ip" || return 1
+	if [[ "$ip" == *::* ]]; then
+		left="${ip%%::*}"
+		right="${ip##*::}"
+		[ -n "$left" ] && IFS=':' read -r -a lparts <<< "$left"
+		[ -n "$right" ] && IFS=':' read -r -a rparts <<< "$right"
+		for part in "${lparts[@]}"; do all+=("$part"); done
+		for (( i = 0; i < 8 - ${#lparts[@]} - ${#rparts[@]}; i++ )); do all+=("0"); done
+		for part in "${rparts[@]}"; do all+=("$part"); done
+	else
+		IFS=':' read -r -a all <<< "$ip"
+	fi
+
+	[ "${#all[@]}" -eq 8 ] || return 1
+	local hex=""
+	for part in "${all[@]}"; do
+		hex="${hex}$(printf '%04s' "$part" | tr ' ' '0' | tr 'A-F' 'a-f')"
+	done
+	printf '%s\n' "$hex"
+}
+
+ipv6_in_cidr() {
+	local ip="$1"
+	local cidr="$2"
+	local net="${cidr%/*}"
+	local prefix="${cidr#*/}"
+	local ip_hex net_hex full_nibbles rem_bits ip_nib net_nib mask
+
+	ip_hex="$(ipv6_expand_bin "$ip")" || return 1
+	net_hex="$(ipv6_expand_bin "$net")" || return 1
+	prefix=$((10#$prefix))
+	[ "$prefix" -ge 0 ] && [ "$prefix" -le 128 ] || return 1
+
+	full_nibbles=$((prefix / 4))
+	rem_bits=$((prefix % 4))
+	if [ "$full_nibbles" -gt 0 ]; then
+		[ "${ip_hex:0:$full_nibbles}" = "${net_hex:0:$full_nibbles}" ] || return 1
+	fi
+	if [ "$rem_bits" -gt 0 ]; then
+		ip_nib=$(( 16#${ip_hex:$full_nibbles:1} ))
+		net_nib=$(( 16#${net_hex:$full_nibbles:1} ))
+		mask=$(( (0xF << (4 - rem_bits)) & 0xF ))
+		[ $(( ip_nib & mask )) -eq $(( net_nib & mask )) ] || return 1
+	fi
+	return 0
+}
+
 flush_connections() {
 	local target="$1"
 	local parsed type subtype value ip_addr
+	local start_ip end_ip start_num end_num ip_num
+	local ct_out ct_rc ips failed=0
 
-	[ -x "$bin_conntrack" ] || return 0
+	[ -x "$bin_conntrack" ] || {
+		info "conntrack 不可用，无法清理已有连接: $target"
+		return 1
+	}
 
-	parsed="$(parse_target "$target")" || return 0
+	parsed="$(parse_target "$target")" || {
+		info "目标地址无效，拒绝清理连接: $target"
+		return 1
+	}
 	IFS=':' read -r type subtype value <<< "$parsed"
 
-	case "$type" in
-		ipv4)
-			if [ "$subtype" = "single" ]; then
-				"$bin_conntrack" -D -s "$value" >/dev/null 2>&1 || true
-				"$bin_conntrack" -D -d "$value" >/dev/null 2>&1 || true
-			fi
+	case "$type:$subtype" in
+		ipv4:single)
+			conntrack_delete_ip ipv4 -s "$value" || failed=1
+			conntrack_delete_ip ipv4 -d "$value" || failed=1
 			;;
-		mac)
+		ipv4:range)
+			start_ip="${value%-*}"
+			end_ip="${value#*-}"
+			start_num="$(ipv4_to_num "$start_ip")"
+			end_num="$(ipv4_to_num "$end_ip")"
+			ct_out="$("$bin_conntrack" -f ipv4 -L 2>&1)"
+			ct_rc=$?
+			if [ "$ct_rc" -ne 0 ]; then
+				case "$ct_out" in
+					*"0 flow entries"*) return 0 ;;
+					*)
+						info "读取 IPv4 连接跟踪表失败: ${ct_out:-exit $ct_rc}"
+						return 1
+						;;
+				esac
+			fi
+			ips="$(printf '%s\n' "$ct_out" | awk '{
+				for (i = 1; i <= NF; i++) {
+					if ($i ~ /^(src|dst)=/) {
+						sub(/^(src|dst)=/, "", $i)
+						if (!seen[$i]++) print $i
+					}
+				}
+			}')"
+			while IFS= read -r ip_addr; do
+				valid_ipv4 "$ip_addr" || continue
+				ip_num="$(ipv4_to_num "$ip_addr")"
+				if [ "$ip_num" -ge "$start_num" ] && [ "$ip_num" -le "$end_num" ]; then
+					conntrack_delete_ip ipv4 -s "$ip_addr" || failed=1
+					conntrack_delete_ip ipv4 -d "$ip_addr" || failed=1
+				fi
+			done <<< "$ips"
+			;;
+		ipv4:cidr)
+			ct_out="$("$bin_conntrack" -f ipv4 -L 2>&1)"
+			ct_rc=$?
+			if [ "$ct_rc" -ne 0 ]; then
+				case "$ct_out" in
+					*"0 flow entries"*) return 0 ;;
+					*)
+						info "读取 IPv4 连接跟踪表失败: ${ct_out:-exit $ct_rc}"
+						return 1
+						;;
+				esac
+			fi
+			ips="$(printf '%s\n' "$ct_out" | awk '{
+				for (i = 1; i <= NF; i++) {
+					if ($i ~ /^(src|dst)=/) {
+						sub(/^(src|dst)=/, "", $i)
+						if (!seen[$i]++) print $i
+					}
+				}
+			}')"
+			while IFS= read -r ip_addr; do
+				valid_ipv4 "$ip_addr" || continue
+				if ipv4_in_cidr "$ip_addr" "$value"; then
+					conntrack_delete_ip ipv4 -s "$ip_addr" || failed=1
+					conntrack_delete_ip ipv4 -d "$ip_addr" || failed=1
+				fi
+			done <<< "$ips"
+			;;
+		mac:single)
 			if command -v ip >/dev/null 2>&1; then
-				ip -4 neigh show 2>/dev/null | awk -v mac="$value" 'tolower($0) ~ ("lladdr " mac) {print $1}' | while IFS= read -r ip_addr; do
+				while IFS= read -r ip_addr; do
 					[ -n "$ip_addr" ] || continue
-					"$bin_conntrack" -D -s "$ip_addr" >/dev/null 2>&1 || true
-					"$bin_conntrack" -D -d "$ip_addr" >/dev/null 2>&1 || true
-				done
-				ip -6 neigh show 2>/dev/null | awk -v mac="$value" 'tolower($0) ~ ("lladdr " mac) {print $1}' | while IFS= read -r ip_addr; do
+					conntrack_delete_ip ipv4 -s "$ip_addr" || failed=1
+					conntrack_delete_ip ipv4 -d "$ip_addr" || failed=1
+				done < <(ip -4 neigh show 2>/dev/null | awk -v mac="$value" 'tolower($0) ~ ("lladdr " mac) {print $1}')
+				while IFS= read -r ip_addr; do
 					[ -n "$ip_addr" ] || continue
-					"$bin_conntrack" -f ipv6 -D -s "$ip_addr" >/dev/null 2>&1 || true
-					"$bin_conntrack" -f ipv6 -D -d "$ip_addr" >/dev/null 2>&1 || true
-				done
+					conntrack_delete_ip ipv6 -s "$ip_addr" || failed=1
+					conntrack_delete_ip ipv6 -d "$ip_addr" || failed=1
+				done < <(ip -6 neigh show 2>/dev/null | awk -v mac="$value" 'tolower($0) ~ ("lladdr " mac) {print $1}')
 			elif [ -r /proc/net/arp ]; then
-				awk -v mac="$value" 'tolower($4)==mac {print $1}' /proc/net/arp | while IFS= read -r ip_addr; do
+				while IFS= read -r ip_addr; do
 					[ -n "$ip_addr" ] || continue
-					"$bin_conntrack" -D -s "$ip_addr" >/dev/null 2>&1 || true
-					"$bin_conntrack" -D -d "$ip_addr" >/dev/null 2>&1 || true
-				done
+					conntrack_delete_ip ipv4 -s "$ip_addr" || failed=1
+					conntrack_delete_ip ipv4 -d "$ip_addr" || failed=1
+				done < <(awk -v mac="$value" 'tolower($4)==mac {print $1}' /proc/net/arp)
+			else
+				info "无法查询 MAC 对应邻居地址: $value"
+				return 1
 			fi
 			;;
-		ipv6)
-			case "$subtype" in
-				single)
-					"$bin_conntrack" -f ipv6 -D -s "$value" >/dev/null 2>&1 || true
-					"$bin_conntrack" -f ipv6 -D -d "$value" >/dev/null 2>&1 || true
-					;;
-			esac
+		ipv6:single)
+			conntrack_delete_ip ipv6 -s "$value" || failed=1
+			conntrack_delete_ip ipv6 -d "$value" || failed=1
+			;;
+		ipv6:cidr)
+			ct_out="$("$bin_conntrack" -f ipv6 -L 2>&1)"
+			ct_rc=$?
+			if [ "$ct_rc" -ne 0 ]; then
+				case "$ct_out" in
+					*"0 flow entries"*) return 0 ;;
+					*)
+						info "读取 IPv6 连接跟踪表失败: ${ct_out:-exit $ct_rc}"
+						return 1
+						;;
+				esac
+			fi
+			ips="$(printf '%s\n' "$ct_out" | awk '{
+				for (i = 1; i <= NF; i++) {
+					if ($i ~ /^(src|dst)=/) {
+						sub(/^(src|dst)=/, "", $i)
+						if (!seen[$i]++) print $i
+					}
+				}
+			}')"
+			while IFS= read -r ip_addr; do
+				valid_ipv6_syntax "$ip_addr" || continue
+				if ipv6_in_cidr "$ip_addr" "$value"; then
+					conntrack_delete_ip ipv6 -s "$ip_addr" || failed=1
+					conntrack_delete_ip ipv6 -d "$ip_addr" || failed=1
+				fi
+			done <<< "$ips"
 			;;
 	esac
 
-	return 0
+	return "$failed"
 }
 
 # 所有权记录仅在当前启动周期有效；没有记录时不按固定名称删除任何对象。
@@ -816,7 +1006,7 @@ blacklist_check_offload() {
 	fi
 
 	if [ "$active" -eq 1 ]; then
-		info "警告：检测到 Flow Offloading 或 fw4 flowtable 处于活动状态，黑名单模式下已卸载连接可能绕过限制，建议关闭 Flow Offloading"
+		info "警告：检测到 Flow Offloading 或 fw4 flowtable 处于活动状态，黑名单模式下已卸载连接可能绕过 forward 规则，建议关闭 Flow Offloading"
 	fi
 	return 0
 }
@@ -1162,7 +1352,10 @@ add_target() {
 	fi
 
 	if [ "$list_type" = "blacklist" ]; then
-		flush_connections "$target"
+		if ! flush_connections "$target"; then
+			info "阻止目标已加入防火墙集合，但清理已有连接失败: $target"
+			return 1
+		fi
 	fi
 
 	if [ "$list_type" = "whitelist" ]; then
@@ -1447,12 +1640,6 @@ case "$crrun" in
 	diagnose)
 		check_firewall_tool || exit 1
 		diagnose
-		;;
-
-	validate-target)
-		[ -n "$crid" ] || exit 1
-		parse_target "$crid" >/dev/null
-		exit $?
 		;;
 
 	test)
