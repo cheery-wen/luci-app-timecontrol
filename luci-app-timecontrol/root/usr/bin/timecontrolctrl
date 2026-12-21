@@ -14,6 +14,7 @@ LEGACY_DURATION_DB="/var/lib/timecontrol/duration.db"
 CONNECTION_LOG="/var/log/timecontrol-connections.log"
 TARGETS_FILE="/var/timecontrol.targets"
 ACTIVE_TARGETS_FILE="/var/run/timecontrol.active-targets"
+PENDING_FLUSH_FILE="/var/run/timecontrol.pending-flush"
 BOOT_ID_FILE="/var/run/timecontrol.boot_id"
 
 STOP_REQUESTED=0
@@ -99,6 +100,7 @@ init_dirs() {
 	[ -f "$CONNECTION_LOG" ] || : > "$CONNECTION_LOG" || return 1
 	[ -f "$TARGETS_FILE" ] || : > "$TARGETS_FILE" || return 1
 	[ -f "$ACTIVE_TARGETS_FILE" ] || : > "$ACTIVE_TARGETS_FILE" || return 1
+	[ -f "$PENDING_FLUSH_FILE" ] || : > "$PENDING_FLUSH_FILE" || return 1
 
 	return 0
 }
@@ -1033,6 +1035,63 @@ remove_blocked_target() {
 	mv "$tmp_file" "$TARGETS_FILE"
 }
 
+target_needs_flush() {
+	local target="$1"
+
+	grep -Fqx "$target" "$PENDING_FLUSH_FILE" 2>/dev/null
+}
+
+add_pending_flush() {
+	local target="$1"
+	local tmp_file="${PENDING_FLUSH_FILE}.tmp"
+	local grep_status
+
+	target_needs_flush "$target" && return 0
+
+	if [ -f "$PENDING_FLUSH_FILE" ]; then
+		if grep -Fvx "$target" "$PENDING_FLUSH_FILE" > "$tmp_file" 2>/dev/null; then
+			:
+		else
+			grep_status=$?
+			if [ "$grep_status" -ne 1 ]; then
+				rm -f "$tmp_file"
+				info "读取待重试清理状态文件失败"
+				return 1
+			fi
+		fi
+	else
+		: > "$tmp_file" || return 1
+	fi
+
+	echo "$target" >> "$tmp_file" || {
+		rm -f "$tmp_file"
+		return 1
+	}
+
+	mv "$tmp_file" "$PENDING_FLUSH_FILE"
+}
+
+remove_pending_flush() {
+	local target="$1"
+	local tmp_file="${PENDING_FLUSH_FILE}.tmp"
+	local grep_status
+
+	[ -f "$PENDING_FLUSH_FILE" ] || return 0
+
+	if grep -Fvx "$target" "$PENDING_FLUSH_FILE" > "$tmp_file" 2>/dev/null; then
+		:
+	else
+		grep_status=$?
+		if [ "$grep_status" -ne 1 ]; then
+			rm -f "$tmp_file"
+			info "读取待重试清理状态文件失败"
+			return 1
+		fi
+	fi
+
+	mv "$tmp_file" "$PENDING_FLUSH_FILE"
+}
+
 update_target_status() {
 	local target="$1"
 	local should_allow="$2"
@@ -1072,28 +1131,49 @@ update_target_status() {
 				fi
 
 				remove_blocked_target "$target" || return 1
+				remove_pending_flush "$target" || return 1
 				info "允许上网: $target"
 			fi
 
+			remove_pending_flush "$target" || return 1
 			record_connection_time "$target" connect || return 1
 		else
+			local add_rc
 			if ! target_is_blocked "$target"; then
-				local add_rc
 				timecontrol add-target "$target"
 				add_rc=$?
 				case "$add_rc" in
 					0)
 						add_blocked_target "$target" || return 1
+						remove_pending_flush "$target" || return 1
 						info "阻止上网: $target"
 						;;
 					3)
-						# 目标已写入防火墙集合，仅已有连接清理失败或未查到邻居记录；必须同步状态缓存以便后续解除阻止。
+						# 目标已写入防火墙集合，仅已有连接清理失败或未查到邻居记录；同步阻止缓存并登记待重试清理。
 						add_blocked_target "$target" || return 1
-						info "阻止上网（目标已加入防火墙集合，但已有连接清理未完成）: $target"
+						add_pending_flush "$target" || return 1
+						info "阻止上网（目标已加入防火墙集合，但已有连接清理未完成，待重试）: $target"
 						return 1
 						;;
 					*)
 						info "阻止目标失败: $target"
+						return 1
+						;;
+				esac
+			elif target_needs_flush "$target"; then
+				timecontrol add-target "$target"
+				add_rc=$?
+				case "$add_rc" in
+					0)
+						remove_pending_flush "$target" || return 1
+						info "已完成已有连接清理重试: $target"
+						;;
+					3)
+						info "已有连接清理重试仍未完成，将在下一轮继续重试: $target"
+						return 1
+						;;
+					*)
+						info "重试已有连接清理失败: $target"
 						return 1
 						;;
 				esac
@@ -1183,6 +1263,7 @@ cleanup_removed_targets() {
 			0)
 				if timecontrol del-target "$target"; then
 					remove_blocked_target "$target" || failed=1
+					remove_pending_flush "$target" || failed=1
 				else
 					info "清理已删除目标的防火墙规则失败: $target"
 					failed=1
@@ -1332,6 +1413,7 @@ main_loop() {
 					firewall_active=0
 					: > "$TARGETS_FILE"
 					: > "$ACTIVE_TARGETS_FILE"
+					: > "$PENDING_FLUSH_FILE"
 					info "没有启用设备，已停止防火墙控制"
 				else
 					info "停止防火墙失败"
