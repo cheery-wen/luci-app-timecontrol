@@ -1149,9 +1149,16 @@ update_target_status() {
 						info "阻止上网: $target"
 						;;
 					3)
-						# 目标已写入防火墙集合，仅已有连接清理失败或未查到邻居记录；同步阻止缓存并登记待重试清理。
-						add_blocked_target "$target" || return 1
-						add_pending_flush "$target" || return 1
+						# 先登记待重试清理再同步阻止缓存：若待重试标记写入失败，
+						# 不会将目标写入已阻止缓存，下一轮检查仍会重新调用 add-target 并重试清理。
+						add_pending_flush "$target" || {
+							info "登记待重试清理状态失败，将在下一轮重试: $target"
+							return 1
+						}
+						add_blocked_target "$target" || {
+							info "目标已加入防火墙集合并已登记待重试清理，但阻止状态缓存写入失败: $target"
+							return 1
+						}
 						info "阻止上网（目标已加入防火墙集合，但已有连接清理未完成，待重试）: $target"
 						return 1
 						;;
