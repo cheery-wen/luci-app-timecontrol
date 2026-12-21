@@ -106,12 +106,11 @@ else
 			IGNORE_ERRORS="$IGNORE_ERRORS" \
 			"package/$PKG/check" V=s 2>&1 | \
 				tee logtmp
+		RET=${PIPESTATUS[0]}
 		endgroup
 
-		RET=${PIPESTATUS[0]}
-
 		if [ "$RET" -ne 0 ]; then
-			echo_red   "=> Package check failed: $RET)"
+			echo "=> Package check failed: $RET"
 			exit "$RET"
 		fi
 
@@ -163,6 +162,11 @@ else
 		-f tmp/.packagedeps \
 		-f <(echo "\$(info \$(sort \$(package-y) \$(package-m)))"; echo -en "a:\n\t@:") \
 			| tr ' ' '\n' > enabled-package-subdirs.txt
+	ENABLED_STATUS=("${PIPESTATUS[@]}")
+	if [ "${ENABLED_STATUS[0]}" -ne 0 ] || [ "${ENABLED_STATUS[1]}" -ne 0 ]; then
+		echo "=> Failed to generate enabled-package-subdirs.txt (make=${ENABLED_STATUS[0]}, tr=${ENABLED_STATUS[1]})"
+		exit 1
+	fi
 
 	RET=0
 
