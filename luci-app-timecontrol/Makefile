@@ -18,8 +18,8 @@ LUCI_DEPENDS:=+luci-base +luci-mod-network +bc +nftables +bash +conntrack \
 	+iptables-nft +ip6tables-nft +ipset
 LUCI_PKGARCH:=all
 
-PKG_VERSION:=26.12.10
-PKG_RELEASE:=20261210
+PKG_VERSION:=26.12.21
+PKG_RELEASE:=20261221
 PKG_MAINTAINER:=cheery-wen
 
 define Build/Compile
