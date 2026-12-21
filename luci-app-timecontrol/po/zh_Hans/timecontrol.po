@@ -12,7 +12,7 @@ msgstr "时间控制"
 msgid "Internet Time Control"
 msgstr "上网时间控制"
 
-msgid "Users can limit their internet usage time through MAC and IP, with available IP ranges such as 192.168.110.00 to 192.168.10.200"
+msgid "Users can limit their internet usage time through MAC and IP, with available IP ranges such as 192.168.10.10-192.168.10.200"
 msgstr "用户可以通过 MAC 和 IP 限制设备上网时间，也可以设置 IP 地址范围。"
 
 msgid "Suggested feedback:"

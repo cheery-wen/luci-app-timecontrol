@@ -5,9 +5,6 @@
       "uci": [
         "timecontrol"
       ],
-      "cgi-io": [
-        "download"
-      ],
       "file": {
         "/bin/ps w": [
           "exec"
@@ -19,8 +16,6 @@
       "ubus": {
         "file": [
           "exec",
-          "list",
-          "stat",
           "read"
         ]
       }
@@ -28,9 +23,6 @@
     "write": {
       "uci": [
         "timecontrol"
-      ],
-      "cgi-io": [
-        "exec"
       ],
       "file": {
         "/usr/libexec/timecontrol-call clear_log": [

@@ -538,12 +538,15 @@ stop_firewall() {
 		return 1
 	}
 
+	if [ "$restore_flowtable" -eq 1 ] && [ "$SKIP_FLOWTABLE_RESTORE" -ne 1 ]; then
+		restore_fw4_firewall || {
+			info "fw4 flowtable 恢复失败，保留所有权状态记录以便重试"
+			return 1
+		}
+	fi
+
 	rm -f "$FW_STATE" "${FW_STATE}.tmp" "$IDLIST" /var/run/timecontrol.guard.nft
 	info "本插件拥有的防火墙对象已清理"
-
-	if [ "$restore_flowtable" -eq 1 ] && [ "$SKIP_FLOWTABLE_RESTORE" -ne 1 ]; then
-		restore_fw4_firewall || return 1
-	fi
 	return 0
 }
 

@@ -134,7 +134,7 @@ return view.extend({
         let hosts = data[1]?.hosts;
 
         m = new form.Map('timecontrol', _('Internet Time Control'),
-            _('Users can limit their internet usage time through MAC and IP, with available IP ranges such as 192.168.110.00 to 192.168.10.200') + '<br/>' +
+            _('Users can limit their internet usage time through MAC and IP, with available IP ranges such as 192.168.10.10-192.168.10.200') + '<br/>' +
             _('黑名单模式时间控制方式:') + '<br/>' +
             _('1. 时间段控制: 指定的机器在设定时间段内可以上网，其他时间不能上网') + '<br/>' +
             _('2. 允许上网时长: 设备处于允许上网状态时累计指定时长，达到后禁止上网') + '<br/>' +
@@ -275,22 +275,22 @@ return view.extend({
         o = s.option(form.Value, 'timestart', _('Allow Start Time'));
         o.placeholder = '00:00';
         o.default = '00:00';
-        o.depends({ 'time_mode': 'period', '!contains': true });
-        o.depends({ 'time_mode': 'combined', '!contains': true });
+        o.depends('time_mode', 'period');
+        o.depends('time_mode', 'combined');
 
         o = s.option(form.Value, 'timeend', _('Allow End Time'));
         o.placeholder = '00:00';
         o.default = '00:00';
-        o.depends({ 'time_mode': 'period', '!contains': true });
-        o.depends({ 'time_mode': 'combined', '!contains': true });
+        o.depends('time_mode', 'period');
+        o.depends('time_mode', 'combined');
 
         // 持续时间控制字段
         o = s.option(form.Value, 'duration', _('Allowed Duration (minutes)'));
         o.placeholder = '60';
         o.default = '60';
         o.datatype = 'and(uinteger,min(1))';
-        o.depends({ 'time_mode': 'duration', '!contains': true });
-        o.depends({ 'time_mode': 'combined', '!contains': true });
+        o.depends('time_mode', 'duration');
+        o.depends('time_mode', 'combined');
         o.description = _('设备处于允许上网状态时累计时长，达到设定时长后禁止上网');
 
         // 重置周期
@@ -300,14 +300,14 @@ return view.extend({
         o.value('monthly', _('Monthly Reset'));
         o.value('never', _('Never Reset (until manual reset)'));
         o.default = 'daily';
-        o.depends({ 'time_mode': 'duration', '!contains': true });
-        o.depends({ 'time_mode': 'combined', '!contains': true });
+        o.depends('time_mode', 'duration');
+        o.depends('time_mode', 'combined');
         o.description = _('时长重置周期');
 
         // 组合控制：是否在时间段内启用时长限制
         o = s.option(form.Flag, 'use_duration', _('Enable Duration Limit in Period'));
         o.default = '0';
-        o.depends({ 'time_mode': 'combined', '!contains': true });
+        o.depends('time_mode', 'combined');
         o.description = _('在允许的时间段内限制上网时长');
 
         o = s.option(form.ListValue, 'week', _('Week Day (1~7)'));

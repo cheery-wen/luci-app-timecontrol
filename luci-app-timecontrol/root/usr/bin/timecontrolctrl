@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 
 # Copyright (C) 2006 OpenWrt.org
 # Copyright 2022-2026 sirpdboy <herboy2008@gmail.com>
@@ -201,7 +201,17 @@ normalize_target() {
 			;;
 	esac
 
-	printf '%s\n' "$target" | awk '
+	local ipv6_addr="$target"
+	local ipv6_mask=""
+	case "$target" in
+		*/*)
+			ipv6_addr="${target%/*}"
+			ipv6_mask="/${target#*/}"
+			;;
+	esac
+
+	local normalized_addr
+	normalized_addr="$(printf '%s\n' "$ipv6_addr" | awk '
 	function parse_side(side, out, n, parts, i) {
 		out[0] = 0
 		if (side == "") return 0
@@ -277,7 +287,8 @@ normalize_target() {
 		for (i = best_start + best_len; i <= 8; i++)
 			out = out (i == best_start + best_len ? "" : ":") groups[i]
 		print out
-	}'
+	}')"
+	printf '%s%s\n' "$normalized_addr" "$ipv6_mask"
 }
 
 is_valid_time() {
@@ -602,8 +613,8 @@ get_connection_time() {
 get_duration_period_start() {
 	local reset_cycle="$1"
 	local now="$2"
-	local current_date
-	local period_start
+	local year month day weekday hour minute second
+	local today_start period_start
 
 	case "$reset_cycle" in
 		daily|weekly|monthly) ;;
@@ -612,25 +623,31 @@ get_duration_period_start() {
 
 	is_uint "$now" || return 1
 
-	current_date="$(date -d "@$now" '+%Y %m %d %u' 2>/dev/null)" || return 1
-	period_start="$(printf '%s\n' "$current_date" | awk -v cycle="$reset_cycle" '
-		{
-			year = $1
-			month = $2
-			day = $3
+	read -r year month day weekday hour minute second < <(date -d "@$now" '+%Y %m %d %u %H %M %S' 2>/dev/null) || return 1
+	is_uint "$year" && is_uint "$month" && is_uint "$day" && is_uint "$weekday" && 		is_uint "$hour" && is_uint "$minute" && is_uint "$second" || return 1
 
-			if (cycle == "weekly")
-				day -= ($4 - 1)
-			else if (cycle == "monthly")
-				day = 1
+	today_start=$((now - (10#$hour * 3600 + 10#$minute * 60 + 10#$second)))
+	case "$reset_cycle" in
+		daily)
+			period_start="$today_start"
+			;;
+		weekly)
+			period_start=$((today_start - (10#$weekday - 1) * 86400))
+			;;
+		monthly)
+			period_start=$((today_start - (10#$day - 1) * 86400))
+			;;
+	esac
 
-			result = mktime(sprintf("%04d %02d %02d 00 00 00",
-				year, month, day))
-			if (result < 0)
-				exit 1
-			printf "%.0f\n", result
-		}
-	')" || return 1
+	local check_hour check_min check_sec
+	read -r check_hour check_min check_sec < <(date -d "@$period_start" '+%H %M %S' 2>/dev/null) || return 1
+	if [ "$check_hour" != "00" ] || [ "$check_min" != "00" ] || [ "$check_sec" != "00" ]; then
+		if [ "$((10#$check_hour))" -ge 12 ]; then
+			period_start=$((period_start + (24 - 10#$check_hour) * 3600 - 10#$check_min * 60 - 10#$check_sec))
+		else
+			period_start=$((period_start - (10#$check_hour * 3600 + 10#$check_min * 60 + 10#$check_sec)))
+		fi
+	fi
 
 	is_uint "$period_start" || return 1
 	printf '%s\n' "$period_start"

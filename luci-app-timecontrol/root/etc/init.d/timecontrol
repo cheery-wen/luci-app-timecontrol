@@ -41,11 +41,8 @@ _timecontrol_start() {
 
 	if [ "$list_type" = "whitelist" ] || printf '%s\n' "$config" |
 		grep -Eq "^${NAME}\\.@device\\[[0-9][0-9]*\\]\\.enable='1'$"; then
-		touch "$LOCK"
-
 		if ! timecontrol start; then
 			logger -t timecontrol "防火墙初始化失败，取消启动守护进程"
-			rm -f "$LOCK"
 			return 1
 		fi
 
@@ -53,7 +50,6 @@ _timecontrol_start() {
 		if ! : > "$TARGETS_FILE"; then
 			logger -t timecontrol "清空旧防火墙目标状态缓存失败"
 			timecontrol stop
-			rm -f "$LOCK"
 			return 1
 		fi
 
@@ -64,13 +60,48 @@ _timecontrol_start() {
 	fi
 }
 
+acquire_lock() {
+	local lock_pid
+
+	if mkdir "$LOCK" 2>/dev/null; then
+		printf '%s\n' "$$" > "$LOCK/pid" 2>/dev/null
+		return 0
+	fi
+
+	# 处理旧版遗留普通文件锁或异常退出留下的失效锁目录
+	if [ -f "$LOCK" ]; then
+		rm -rf "$LOCK" 2>/dev/null
+	elif [ -f "$LOCK/pid" ]; then
+		lock_pid="$(cat "$LOCK/pid" 2>/dev/null)"
+		if [ -n "$lock_pid" ] && kill -0 "$lock_pid" 2>/dev/null; then
+			return 1
+		fi
+		rm -rf "$LOCK" 2>/dev/null
+	else
+		return 1
+	fi
+
+	if mkdir "$LOCK" 2>/dev/null; then
+		printf '%s\n' "$$" > "$LOCK/pid" 2>/dev/null
+		return 0
+	fi
+
+	return 1
+}
+
+release_lock() {
+	rm -rf "$LOCK" 2>/dev/null
+}
+
 start_service() {
-	[ -f "$LOCK" ] && return 0
+	acquire_lock || return 0
+	trap 'release_lock' EXIT INT TERM
 
 	_timecontrol_start
 	local ret=$?
 
-	rm -f "$LOCK"
+	trap - EXIT INT TERM
+	release_lock
 	return "$ret"
 }
 
@@ -100,7 +131,7 @@ stop_service() {
 		done
 	fi
 
-	rm -f "$LOCK" 2>/dev/null
+	rm -rf "$LOCK" 2>/dev/null
 
 	if ! timecontrol stop; then
 		logger -t timecontrol "时间控制防火墙清理失败"
