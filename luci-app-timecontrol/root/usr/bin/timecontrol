@@ -1352,10 +1352,10 @@ add_target() {
 				local flush_rc=$?
 				if [ "$flush_rc" -eq 2 ]; then
 					info "阻止目标已存在于防火墙集合，但未查询到 MAC 邻居记录，未能确认已有连接已清理: $target"
-					return 1
+					return 3
 				elif [ "$flush_rc" -ne 0 ]; then
 					info "阻止目标已存在于防火墙集合，但清理已有连接失败: $target"
-					return 1
+					return 3
 				fi
 			fi
 			return 0
@@ -1390,10 +1390,10 @@ add_target() {
 				local flush_rc=$?
 				if [ "$flush_rc" -eq 2 ]; then
 					info "阻止目标已存在于ipset集合，但未查询到邻居记录，未能确认已有连接已清理: $target"
-					return 1
+					return 3
 				elif [ "$flush_rc" -ne 0 ]; then
 					info "阻止目标已存在于ipset集合，但清理已有连接失败: $target"
-					return 1
+					return 3
 				fi
 			fi
 			return 0
@@ -1412,10 +1412,10 @@ add_target() {
 		local flush_rc=$?
 		if [ "$flush_rc" -eq 2 ]; then
 			info "阻止目标已加入防火墙集合，但未查询到 MAC 邻居记录，未能确认已有连接已清理: $target"
-			return 1
+			return 3
 		elif [ "$flush_rc" -ne 0 ]; then
 			info "阻止目标已加入防火墙集合，但清理已有连接失败: $target"
-			return 1
+			return 3
 		fi
 	fi
 
