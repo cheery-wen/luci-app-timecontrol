@@ -1035,10 +1035,20 @@ remove_blocked_target() {
 	mv "$tmp_file" "$TARGETS_FILE"
 }
 
+# 返回值：0=存在待重试标记，1=不存在标记，2=读取失败/权限异常/I/O 错误
 target_needs_flush() {
 	local target="$1"
+	local rc
+
+	[ -e "$PENDING_FLUSH_FILE" ] || return 1
+	[ -f "$PENDING_FLUSH_FILE" ] && [ -r "$PENDING_FLUSH_FILE" ] || return 2
 
 	grep -Fqx "$target" "$PENDING_FLUSH_FILE" 2>/dev/null
+	rc=$?
+	case "$rc" in
+		0|1) return "$rc" ;;
+		*) return 2 ;;
+	esac
 }
 
 add_pending_flush() {
@@ -1046,7 +1056,17 @@ add_pending_flush() {
 	local tmp_file="${PENDING_FLUSH_FILE}.tmp"
 	local grep_status
 
-	target_needs_flush "$target" && return 0
+	local needs_status
+	target_needs_flush "$target"
+	needs_status=$?
+	case "$needs_status" in
+		0) return 0 ;;
+		1) ;;
+		*)
+			info "读取待重试清理状态文件失败"
+			return 1
+			;;
+	esac
 
 	if [ -f "$PENDING_FLUSH_FILE" ]; then
 		if grep -Fvx "$target" "$PENDING_FLUSH_FILE" > "$tmp_file" 2>/dev/null; then
@@ -1167,21 +1187,35 @@ update_target_status() {
 						return 1
 						;;
 				esac
-			elif target_needs_flush "$target"; then
-				timecontrol add-target "$target"
-				add_rc=$?
-				case "$add_rc" in
-					0)
-						remove_pending_flush "$target" || return 1
-						info "已完成已有连接清理重试: $target"
+			else
+				local flush_state
+				target_needs_flush "$target"
+				flush_state=$?
+				case "$flush_state" in
+					0|2)
+						if [ "$flush_state" -eq 2 ]; then
+							info "读取待重试清理状态失败，保守重试已有连接清理: $target"
+						fi
+						timecontrol add-target "$target"
+						add_rc=$?
+						case "$add_rc" in
+							0)
+								remove_pending_flush "$target" || return 1
+								if [ "$flush_state" -eq 0 ]; then
+									info "已完成已有连接清理重试: $target"
+								fi
+								;;
+							3)
+								info "已有连接清理重试仍未完成，将在下一轮继续重试: $target"
+								return 1
+								;;
+							*)
+								info "重试已有连接清理失败: $target"
+								return 1
+								;;
+						esac
 						;;
-					3)
-						info "已有连接清理重试仍未完成，将在下一轮继续重试: $target"
-						return 1
-						;;
-					*)
-						info "重试已有连接清理失败: $target"
-						return 1
+					1)
 						;;
 				esac
 			fi
