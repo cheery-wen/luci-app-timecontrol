@@ -1274,6 +1274,12 @@ main_loop() {
 				break
 			fi
 
+			if ! timecontrol validate-target "$target"; then
+				info "启用设备 $id 的目标地址无效，保留当前防火墙规则: $target"
+				config_error=1
+				break
+			fi
+
 			normalized="$(normalize_target "$target")"
 			if [ -z "$normalized" ]; then
 				info "启用设备 $id 的目标地址无效，保留当前防火墙规则"
