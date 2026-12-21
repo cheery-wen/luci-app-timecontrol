@@ -281,23 +281,36 @@ flush_connections() {
 
 	case "$type" in
 		ipv4)
-			"$bin_conntrack" -D -s "$value" >/dev/null 2>&1
-			"$bin_conntrack" -D -d "$value" >/dev/null 2>&1
+			if [ "$subtype" = "single" ]; then
+				"$bin_conntrack" -D -s "$value" >/dev/null 2>&1 || true
+				"$bin_conntrack" -D -d "$value" >/dev/null 2>&1 || true
+			fi
 			;;
 		mac)
-			if [ -r /proc/net/arp ]; then
-				ip_addr="$(awk -v mac="$value" 'tolower($4)==mac {print $1; exit}' /proc/net/arp)"
-				if [ -n "$ip_addr" ]; then
-					"$bin_conntrack" -D -s "$ip_addr" >/dev/null 2>&1
-					"$bin_conntrack" -D -d "$ip_addr" >/dev/null 2>&1
-				fi
+			if command -v ip >/dev/null 2>&1; then
+				ip -4 neigh show 2>/dev/null | awk -v mac="$value" 'tolower($0) ~ ("lladdr " mac) {print $1}' | while IFS= read -r ip_addr; do
+					[ -n "$ip_addr" ] || continue
+					"$bin_conntrack" -D -s "$ip_addr" >/dev/null 2>&1 || true
+					"$bin_conntrack" -D -d "$ip_addr" >/dev/null 2>&1 || true
+				done
+				ip -6 neigh show 2>/dev/null | awk -v mac="$value" 'tolower($0) ~ ("lladdr " mac) {print $1}' | while IFS= read -r ip_addr; do
+					[ -n "$ip_addr" ] || continue
+					"$bin_conntrack" -f ipv6 -D -s "$ip_addr" >/dev/null 2>&1 || true
+					"$bin_conntrack" -f ipv6 -D -d "$ip_addr" >/dev/null 2>&1 || true
+				done
+			elif [ -r /proc/net/arp ]; then
+				awk -v mac="$value" 'tolower($4)==mac {print $1}' /proc/net/arp | while IFS= read -r ip_addr; do
+					[ -n "$ip_addr" ] || continue
+					"$bin_conntrack" -D -s "$ip_addr" >/dev/null 2>&1 || true
+					"$bin_conntrack" -D -d "$ip_addr" >/dev/null 2>&1 || true
+				done
 			fi
 			;;
 		ipv6)
 			case "$subtype" in
 				single)
-					"$bin_conntrack" -f ipv6 -D -s "$value" >/dev/null 2>&1
-					"$bin_conntrack" -f ipv6 -D -d "$value" >/dev/null 2>&1
+					"$bin_conntrack" -f ipv6 -D -s "$value" >/dev/null 2>&1 || true
+					"$bin_conntrack" -f ipv6 -D -d "$value" >/dev/null 2>&1 || true
 					;;
 			esac
 			;;
@@ -784,6 +797,30 @@ whitelist_guard_refresh() {
 	return 0
 }
 
+blacklist_check_offload() {
+	local offload offload_hw flowtables active=0
+
+	[ "$list_type" = "blacklist" ] || return 0
+
+	offload="$(uci -q get 'firewall.@defaults[0].flow_offloading' 2>/dev/null)"
+	offload_hw="$(uci -q get 'firewall.@defaults[0].flow_offloading_hw' 2>/dev/null)"
+	case "$offload:$offload_hw" in
+		1:*|*:1) active=1 ;;
+	esac
+
+	if [ "$nftables_ver" -eq 1 ] && [ -x "$bin_nft" ]; then
+		flowtables="$("$bin_nft" list flowtables 2>/dev/null)"
+		if printf '%s\n' "$flowtables" | grep -Eq '^[[:space:]]*flowtable[[:space:]]+inet[[:space:]]+fw4[[:space:]]+ft([[:space:]]|$)'; then
+			active=1
+		fi
+	fi
+
+	if [ "$active" -eq 1 ]; then
+		info "警告：检测到 Flow Offloading 或 fw4 flowtable 处于活动状态，黑名单模式下已卸载连接可能绕过限制，建议关闭 Flow Offloading"
+	fi
+	return 0
+}
+
 init_firewall() {
 	info "初始化防火墙规则"
 
@@ -931,6 +968,7 @@ init_firewall() {
 
 		fi
 		info "nftables初始化完成"
+		blacklist_check_offload
 		if [ "$list_type" = "blacklist" ] && [ "$PREVIOUS_FLOWTABLE_MODIFIED" -eq 1 ]; then
 			restore_fw4_firewall || return 1
 			PREVIOUS_FLOWTABLE_MODIFIED=0
@@ -1123,7 +1161,7 @@ add_target() {
 		return 1
 	fi
 
-	if [ "$list_type" = "blacklist" ] && [ "$StrongCHAIN" -eq 1 ]; then
+	if [ "$list_type" = "blacklist" ]; then
 		flush_connections "$target"
 	fi
 
@@ -1409,6 +1447,12 @@ case "$crrun" in
 	diagnose)
 		check_firewall_tool || exit 1
 		diagnose
+		;;
+
+	validate-target)
+		[ -n "$crid" ] || exit 1
+		parse_target "$crid" >/dev/null
+		exit $?
 		;;
 
 	test)
