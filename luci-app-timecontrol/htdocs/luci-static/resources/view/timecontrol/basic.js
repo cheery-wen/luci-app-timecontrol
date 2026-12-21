@@ -226,6 +226,64 @@ return view.extend({
 
         o = s.option(form.Value, 'mac', _('IP/MAC Address'));
         o.rmempty = false;
+        o.validate = function(section_id, value) {
+            if (!value || !String(value).trim())
+                return _('请输入有效的 IPv4、IPv6、CIDR、IPv4 地址范围或 MAC 地址');
+
+            var target = String(value).trim();
+
+            function validIPv4(ip) {
+                var m = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+                if (!m) return false;
+                for (var i = 1; i <= 4; i++) {
+                    if (Number(m[i]) > 255) return false;
+                }
+                return true;
+            }
+
+            function ipv4ToNum(ip) {
+                var p = ip.split('.').map(Number);
+                return (((p[0] * 256) + p[1]) * 256 + p[2]) * 256 + p[3];
+            }
+
+            function validIPv6(ip) {
+                if (ip.indexOf(':') === -1 || !/^[0-9a-fA-F:]+$/.test(ip)) return false;
+                if (ip.indexOf(':::') !== -1 || (ip.match(/::/g) || []).length > 1) return false;
+                if (ip.indexOf('::') !== -1) {
+                    var halves = ip.split('::');
+                    var left = halves[0] ? halves[0].split(':') : [];
+                    var right = halves[1] ? halves[1].split(':') : [];
+                    var all = left.concat(right);
+                    if (all.length >= 8) return false;
+                    return all.every(function(part) { return /^[0-9a-fA-F]{1,4}$/.test(part); });
+                }
+                var parts = ip.split(':');
+                return parts.length === 8 && parts.every(function(part) { return /^[0-9a-fA-F]{1,4}$/.test(part); });
+            }
+
+            if (validIPv4(target)) return true;
+
+            if (/^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(target)) return true;
+
+            if (target.indexOf('-') !== -1) {
+                var range = target.split('-');
+                if (range.length === 2 && validIPv4(range[0]) && validIPv4(range[1]) && ipv4ToNum(range[0]) <= ipv4ToNum(range[1]))
+                    return true;
+            }
+
+            if (target.indexOf('/') !== -1) {
+                var cidr = target.split('/');
+                if (cidr.length === 2 && /^\d{1,3}$/.test(cidr[1])) {
+                    var mask = Number(cidr[1]);
+                    if (validIPv4(cidr[0]) && mask <= 32) return true;
+                    if (validIPv6(cidr[0]) && mask <= 128) return true;
+                }
+            }
+
+            if (validIPv6(target)) return true;
+
+            return _('请输入有效的 IPv4、IPv6、CIDR、IPv4 地址范围或 MAC 地址');
+        };
 
         if (hosts) {
             var hostOptions = {};
