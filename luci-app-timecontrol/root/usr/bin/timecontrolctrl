@@ -1078,13 +1078,25 @@ update_target_status() {
 			record_connection_time "$target" connect || return 1
 		else
 			if ! target_is_blocked "$target"; then
-				if ! timecontrol add-target "$target"; then
-					info "阻止目标失败: $target"
-					return 1
-				fi
-
-				add_blocked_target "$target" || return 1
-				info "阻止上网: $target"
+				local add_rc
+				timecontrol add-target "$target"
+				add_rc=$?
+				case "$add_rc" in
+					0)
+						add_blocked_target "$target" || return 1
+						info "阻止上网: $target"
+						;;
+					3)
+						# 目标已写入防火墙集合，仅已有连接清理失败或未查到邻居记录；必须同步状态缓存以便后续解除阻止。
+						add_blocked_target "$target" || return 1
+						info "阻止上网（目标已加入防火墙集合，但已有连接清理未完成）: $target"
+						return 1
+						;;
+					*)
+						info "阻止目标失败: $target"
+						return 1
+						;;
+				esac
 			fi
 
 			record_connection_time "$target" disconnect || return 1
@@ -1270,12 +1282,6 @@ main_loop() {
 			target="$(config_t_get device mac "$id")"
 			if [ -z "$target" ]; then
 				info "启用设备 $id 未能读取有效目标地址，保留当前防火墙规则"
-				config_error=1
-				break
-			fi
-
-			if ! timecontrol validate-target "$target"; then
-				info "启用设备 $id 的目标地址无效，保留当前防火墙规则: $target"
 				config_error=1
 				break
 			fi
