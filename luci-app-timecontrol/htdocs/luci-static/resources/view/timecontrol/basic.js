@@ -273,10 +273,9 @@ return view.extend({
 
             if (target.indexOf('/') !== -1) {
                 var cidr = target.split('/');
-                if (cidr.length === 2 && /^\d{1,3}$/.test(cidr[1])) {
-                    var mask = Number(cidr[1]);
-                    if (validIPv4(cidr[0]) && mask <= 32) return true;
-                    if (validIPv6(cidr[0]) && mask <= 128) return true;
+                if (cidr.length === 2) {
+                    if (validIPv4(cidr[0]) && /^\d{1,2}$/.test(cidr[1]) && Number(cidr[1]) <= 32) return true;
+                    if (validIPv6(cidr[0]) && /^\d{1,3}$/.test(cidr[1]) && Number(cidr[1]) <= 128) return true;
                 }
             }
 
