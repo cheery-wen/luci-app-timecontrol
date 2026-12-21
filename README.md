@@ -97,7 +97,7 @@ OpenWrt 上网时间控制插件，用于通过 IP 地址或 MAC 地址管理网
 **防火墙后端**
 
 - 优先使用 nftables
-- 黑名单模式保留 iptables、ip6tables 和 ipset 后备实现
+- 黑名单模式保留 iptables、ip6tables 和 ipset 后备实现（注意：后备模式不支持 MAC 地址和 IPv4 地址范围目标，如需使用这两类目标请使用 nftables）
 - 白名单模式仅支持 nftables
 - 支持 IPv4 地址控制
 - 支持 IPv6 地址控制
