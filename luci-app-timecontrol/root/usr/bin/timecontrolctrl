@@ -1035,13 +1035,24 @@ remove_blocked_target() {
 	mv "$tmp_file" "$TARGETS_FILE"
 }
 
-# 返回值：0=存在待重试标记，1=不存在标记，2=读取失败/权限异常/I/O 错误
+# 返回值：0=存在待重试标记，1=不存在标记，2=读取失败/状态无法确认/权限异常/I/O 错误
 target_needs_flush() {
 	local target="$1"
-	local rc
+	local stat_err rc
 
-	[ -e "$PENDING_FLUSH_FILE" ] || return 1
-	[ -f "$PENDING_FLUSH_FILE" ] && [ -r "$PENDING_FLUSH_FILE" ] || return 2
+	if [ -e "$PENDING_FLUSH_FILE" ]; then
+		[ -f "$PENDING_FLUSH_FILE" ] && [ -r "$PENDING_FLUSH_FILE" ] || return 2
+	else
+		stat_err="$(LC_ALL=C ls -ld -- "$PENDING_FLUSH_FILE" 2>&1 >/dev/null)"
+		rc=$?
+		if [ "$rc" -eq 0 ]; then
+			return 2
+		fi
+		case "$stat_err" in
+			*"No such file or directory"*) return 1 ;;
+			*) return 2 ;;
+		esac
+	fi
 
 	grep -Fqx "$target" "$PENDING_FLUSH_FILE" 2>/dev/null
 	rc=$?
