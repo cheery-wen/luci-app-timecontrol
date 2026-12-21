@@ -450,26 +450,60 @@ flush_connections() {
 			done <<< "$ips"
 			;;
 		mac:single)
+			local neigh_out neigh_rc neigh_found=0 neigh_failed=0
 			if command -v ip >/dev/null 2>&1; then
-				while IFS= read -r ip_addr; do
-					[ -n "$ip_addr" ] || continue
-					conntrack_delete_ip ipv4 -s "$ip_addr" || failed=1
-					conntrack_delete_ip ipv4 -d "$ip_addr" || failed=1
-				done < <(ip -4 neigh show 2>/dev/null | awk -v mac="$value" 'tolower($0) ~ ("lladdr " mac) {print $1}')
-				while IFS= read -r ip_addr; do
-					[ -n "$ip_addr" ] || continue
-					conntrack_delete_ip ipv6 -s "$ip_addr" || failed=1
-					conntrack_delete_ip ipv6 -d "$ip_addr" || failed=1
-				done < <(ip -6 neigh show 2>/dev/null | awk -v mac="$value" 'tolower($0) ~ ("lladdr " mac) {print $1}')
+				neigh_out="$(ip -4 neigh show 2>&1)"
+				neigh_rc=$?
+				if [ "$neigh_rc" -ne 0 ]; then
+					info "查询 IPv4 邻居表失败 ($value): ${neigh_out:-exit $neigh_rc}"
+					neigh_failed=1
+				else
+					while IFS= read -r ip_addr; do
+						[ -n "$ip_addr" ] || continue
+						neigh_found=1
+						conntrack_delete_ip ipv4 -s "$ip_addr" || failed=1
+						conntrack_delete_ip ipv4 -d "$ip_addr" || failed=1
+					done < <(printf '%s\n' "$neigh_out" | awk -v mac="$value" 'tolower($0) ~ ("lladdr " mac) {print $1}')
+				fi
+
+				neigh_out="$(ip -6 neigh show 2>&1)"
+				neigh_rc=$?
+				if [ "$neigh_rc" -ne 0 ]; then
+					info "查询 IPv6 邻居表失败 ($value): ${neigh_out:-exit $neigh_rc}"
+					neigh_failed=1
+				else
+					while IFS= read -r ip_addr; do
+						[ -n "$ip_addr" ] || continue
+						neigh_found=1
+						conntrack_delete_ip ipv6 -s "$ip_addr" || failed=1
+						conntrack_delete_ip ipv6 -d "$ip_addr" || failed=1
+					done < <(printf '%s\n' "$neigh_out" | awk -v mac="$value" 'tolower($0) ~ ("lladdr " mac) {print $1}')
+				fi
 			elif [ -r /proc/net/arp ]; then
-				while IFS= read -r ip_addr; do
-					[ -n "$ip_addr" ] || continue
-					conntrack_delete_ip ipv4 -s "$ip_addr" || failed=1
-					conntrack_delete_ip ipv4 -d "$ip_addr" || failed=1
-				done < <(awk -v mac="$value" 'tolower($4)==mac {print $1}' /proc/net/arp)
+				neigh_out="$(awk -v mac="$value" 'tolower($4)==mac {print $1}' /proc/net/arp 2>&1)"
+				neigh_rc=$?
+				if [ "$neigh_rc" -ne 0 ]; then
+					info "读取 ARP 表失败 ($value): ${neigh_out:-exit $neigh_rc}"
+					neigh_failed=1
+				else
+					while IFS= read -r ip_addr; do
+						[ -n "$ip_addr" ] || continue
+						neigh_found=1
+						conntrack_delete_ip ipv4 -s "$ip_addr" || failed=1
+						conntrack_delete_ip ipv4 -d "$ip_addr" || failed=1
+					done <<< "$neigh_out"
+				fi
 			else
 				info "无法查询 MAC 对应邻居地址: $value"
 				return 1
+			fi
+
+			if [ "$neigh_failed" -ne 0 ] || [ "$failed" -ne 0 ]; then
+				return 1
+			fi
+			if [ "$neigh_found" -eq 0 ]; then
+				info "未查询到 MAC 对应邻居记录，未执行连接清理: $value"
+				return 2
 			fi
 			;;
 		ipv6:single)
@@ -1313,6 +1347,17 @@ add_target() {
 
 		if "$bin_nft" get element inet timecontrol "$set_name" "{ $value }" >/dev/null 2>&1; then
 			dbg "目标已存在: $target"
+			if [ "$list_type" = "blacklist" ]; then
+				flush_connections "$target"
+				local flush_rc=$?
+				if [ "$flush_rc" -eq 2 ]; then
+					info "阻止目标已存在于防火墙集合，但未查询到 MAC 邻居记录，未能确认已有连接已清理: $target"
+					return 1
+				elif [ "$flush_rc" -ne 0 ]; then
+					info "阻止目标已存在于防火墙集合，但清理已有连接失败: $target"
+					return 1
+				fi
+			fi
 			return 0
 		fi
 
@@ -1340,6 +1385,17 @@ add_target() {
 		ipset list "$ipset_name" >/dev/null 2>&1 || return 1
 
 		if ipset test "$ipset_name" "$value" >/dev/null 2>&1; then
+			if [ "$list_type" = "blacklist" ]; then
+				flush_connections "$target"
+				local flush_rc=$?
+				if [ "$flush_rc" -eq 2 ]; then
+					info "阻止目标已存在于ipset集合，但未查询到邻居记录，未能确认已有连接已清理: $target"
+					return 1
+				elif [ "$flush_rc" -ne 0 ]; then
+					info "阻止目标已存在于ipset集合，但清理已有连接失败: $target"
+					return 1
+				fi
+			fi
 			return 0
 		fi
 
@@ -1352,7 +1408,12 @@ add_target() {
 	fi
 
 	if [ "$list_type" = "blacklist" ]; then
-		if ! flush_connections "$target"; then
+		flush_connections "$target"
+		local flush_rc=$?
+		if [ "$flush_rc" -eq 2 ]; then
+			info "阻止目标已加入防火墙集合，但未查询到 MAC 邻居记录，未能确认已有连接已清理: $target"
+			return 1
+		elif [ "$flush_rc" -ne 0 ]; then
 			info "阻止目标已加入防火墙集合，但清理已有连接失败: $target"
 			return 1
 		fi
@@ -1640,6 +1701,12 @@ case "$crrun" in
 	diagnose)
 		check_firewall_tool || exit 1
 		diagnose
+		;;
+
+	validate-target)
+		[ -n "$crid" ] || exit 1
+		parse_target "$crid" >/dev/null
+		exit $?
 		;;
 
 	test)
